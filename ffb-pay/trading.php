@@ -1101,17 +1101,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             }
 
          window.executeTrade = function(action) {
-    // 1. Get the amount from the slider
-    let amountStr = document.getElementById('calculated-risk').innerText.split('$')[1];
-    let amount = parseFloat(amountStr);
+         let amountStr = document.getElementById('calculated-risk').innerText.split('$')[1];
+         let amount = parseFloat(amountStr);
 
-    // 2. SAFETY CHECK: Force a minimum of $10.00 for testing Bybit
-    // If the slider calculates $24,882, we temporarily override it to $10 to test the API
-    if (amount > 20) { 
-        amount = 10.00; // Force a $10 trade so you don't accidentally spend $24k
-        alert("Testing Mode: Overriding trade amount to $10.00 for safety.");
-    } else if (amount < 10) {
-        amount = 10.00; // Bybit minimum
+    // SAFETY CHECK: Force a minimum of $25.00 to pass Bybit's lower limit
+    if (amount > 30) { 
+        amount = 25.00; 
+        alert("Testing Mode: Overriding trade amount to $25.00 for safety.");
+    } else if (amount < 25) {
+        amount = 25.00; 
     }
 
     const formData = new FormData();
