@@ -1,4 +1,5 @@
 <?php
+date_default_timezone_set('UTC');
 // ==========================================
 // 1. SECURE ENVIRONMENT LOADER
 // ==========================================
@@ -239,7 +240,7 @@ function executeBybitLiveTrade($side, $qty, $price) {
     }
 
     $timestamp = round(microtime(true) * 1000);
-    $recvWindow = "5000";
+    $recvWindow = "20000";
     $endpoint = "https://api.bybit.com/v5/order/create";
     $qtyString = number_format((float)$qty, 6, '.', '');
     $params = ["category" => "spot", "symbol" => "BTCUSDT", "side" => strtoupper($side), "orderType" => "Market", "qty" => $qtyString];
