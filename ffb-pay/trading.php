@@ -7,6 +7,7 @@ if (file_exists($envFile)) {
     $lines = file($envFile, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
     foreach ($lines as $line) {
         if (strpos(trim($line), '#') === 0) continue;
+        if (strpos($line, '=') === false) continue;
         list($name, $value) = explode('=', $line, 2);
         $_ENV[trim($name)] = trim($value);
     }
@@ -37,6 +38,7 @@ class FFB_Quant_Engine {
         $ch = curl_init("https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval={$interval}&limit={$limit}");
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
         curl_setopt($ch, CURLOPT_USERAGENT, 'Mozilla/5.0');
+        curl_setopt($ch, CURLOPT_TIMEOUT, 10);
         $response = curl_exec($ch);
         curl_close($ch);
         return json_decode($response, true);
@@ -76,7 +78,7 @@ class FFB_Quant_Engine {
     public function analyze() {
         $tf1m = $this->getKlines('1m', 50);
         $tf5m = $this->getKlines('5m', 50);
-        if (!$tf1m || !$tf5m) return ['error' => 'API Limit Reached'];
+        if (!$tf1m || !$tf5m || !is_array($tf1m)) return ['error' => 'API Limit Reached'];
 
         $close1m = array_map(fn($k) => (float)$k[4], $tf1m);
         $close5m = array_map(fn($k) => (float)$k[4], $tf5m);
@@ -106,8 +108,7 @@ class FFB_Quant_Engine {
             $sl = $ms['recent_low'] * 0.999; $risk = $currentPrice - $sl;
             $tp1 = $currentPrice + ($risk * 1.5); $tp2 = $currentPrice + ($risk * 2.0);
             $rr = ($tp2 - $currentPrice) / ($currentPrice - $sl);
-            if ($volumeSpike && $rr >= 2) { $status = "CONFIRMED"; }
-            else { $status = "SETUP"; }
+            $status = ($volumeSpike && $rr >= 2) ? "CONFIRMED" : "SETUP";
         } 
         elseif ($trend1m === 'BEAR' && $trend5m === 'BEAR' && $ms['trend'] === 'BEARISH') {
             $signal = "SELL"; $confidence = 75 + ($volumeSpike ? 10 : 0);
@@ -115,8 +116,7 @@ class FFB_Quant_Engine {
             $sl = $ms['recent_high'] * 1.001; $risk = $sl - $currentPrice;
             $tp1 = $currentPrice - ($risk * 1.5); $tp2 = $currentPrice - ($risk * 2.0);
             $rr = ($currentPrice - $tp2) / ($sl - $currentPrice);
-            if ($volumeSpike && $rr >= 2) { $status = "CONFIRMED"; }
-            else { $status = "SETUP"; }
+            $status = ($volumeSpike && $rr >= 2) ? "CONFIRMED" : "SETUP";
         }
         elseif (($trend1m === 'BULL' && $trend5m === 'BEAR') || ($trend1m === 'BEAR' && $trend5m === 'BULL')) {
             $signal = "WAIT"; $reason = "Conflicting timeframes. False breakout protection active."; $confidence = 30;
@@ -139,6 +139,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'get_history') {
     $ch = curl_init("https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval={$interval}&limit=100");
     curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
     curl_setopt($ch, CURLOPT_USERAGENT, 'Mozilla/5.0');
+    curl_setopt($ch, CURLOPT_TIMEOUT, 10);
     $response = curl_exec($ch);
     curl_close($ch);
     header('Content-Type: application/json');
@@ -154,15 +155,18 @@ if (isset($_GET['action']) && $_GET['action'] === 'analyze') {
 }
 
 // ==========================================
-// 4. GROQ CHAT (VISION AI)
+// 4. GROQ CHAT (VISION AI) — FIXED
 // ==========================================
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'chat') {
-    $userMessage = trim($_POST['message']);
+    $userMessage = trim($_POST['message'] ?? '');
     $currentTf = $_POST['timeframe'] ?? '1m'; 
     $imageData = $_POST['image_data'] ?? ''; 
     $apiKey = $_ENV['GROQ_API_KEY'] ?? '';
     
-    if (empty($apiKey)) { echo json_encode(["reply" => "Mr. Felix, please add your Groq API key."]); exit; }
+    if (empty($apiKey)) { 
+        echo json_encode(["reply" => "Mr. Felix, please add your GROQ_API_KEY to the .env file."]); 
+        exit; 
+    }
     
     $userContent = [];
     if (!empty($userMessage)) {
@@ -172,6 +176,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     }
 
     if (!empty($imageData)) {
+        // Groq accepts data URLs directly in image_url
         $userContent[] = ["type" => "image_url", "image_url" => ["url" => $imageData]];
     }
 
@@ -179,14 +184,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     
     $systemPrompt = "You are Professor Felix, an expert crypto trading tutor and senior software engineer. Address the user as Mr. Felix. Keep answers concise. IMPORTANT: Do not use markdown bold (**) or markdown headers (#) in your responses. Use plain text with line breaks only. The user is currently looking at the {$currentTf} chart timeframe. You are running inside the FFB Quant Terminal, which he built with your help. If he asks about coding, explain PHP, JavaScript, or API integrations clearly.";
     
-    // Updated Model names to Groq's current Vision models
-    $model = !empty($imageData) ? "llama-3.2-11b-vision-preview" : "llama3-8b-8192";
+    // Groq currently supports these models:
+    //  - llama-3.2-90b-vision-preview (vision)
+    //  - llama-3.2-11b-vision-preview (vision)
+    //  - llama-3.3-70b-versatile (text, recommended)
+    //  - llama-3.1-8b-instant (text, fast/cheap)
+    $model = !empty($imageData) ? "llama-3.2-11b-vision-preview" : "llama-3.1-8b-instant";
+    
+    // Build message array — only include text-only history entries
     $messages = [["role" => "system", "content" => $systemPrompt]];
-    
-    foreach (array_slice($_SESSION['chat_history'], -5) as $hist) {
-        if($hist['content'] !== "[Image Uploaded]") $messages[] = $hist;
+    foreach (array_slice($_SESSION['chat_history'], -5, 5) as $hist) {
+        if (is_array($hist['content'])) continue; // skip image-bearing past turns
+        if ($hist['content'] === "[Image Uploaded]") continue;
+        $messages[] = ["role" => $hist['role'], "content" => $hist['content']];
     }
-    
+    // Replace the last user entry (which we just pushed) with the multimodal version
+    if (count($messages) > 1 && end($messages)['role'] === 'user') {
+        array_pop($messages);
+    }
     $messages[] = ["role" => "user", "content" => $userContent];
 
     $data = [ "model" => $model, "messages" => $messages, "temperature" => 0.7, "max_tokens" => 900 ];
@@ -195,7 +210,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
     curl_setopt($ch, CURLOPT_POST, true);
     curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($data));
-    curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json', 'Authorization: Bearer ' . $apiKey]);
+    curl_setopt($ch, CURLOPT_HTTPHEADER, [
+        'Content-Type: application/json',
+        'Authorization: Bearer ' . $apiKey
+    ]);
+    curl_setopt($ch, CURLOPT_TIMEOUT, 60);
     $response = curl_exec($ch); 
     curl_close($ch);
     $result = json_decode($response, true);
@@ -205,7 +224,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         $_SESSION['chat_history'][] = ["role" => "assistant", "content" => $aiReply];
         echo json_encode(["reply" => $aiReply]);
     } else { 
-        echo json_encode(["reply" => "Error from Groq: " . ($result['error']['message'] ?? 'Unknown error.')]); 
+        $errMsg = $result['error']['message'] ?? 'Unknown error.';
+        echo json_encode(["reply" => "Groq Error: " . $errMsg]); 
     }
     exit;
 }
@@ -218,7 +238,9 @@ $message = ""; $messageType = "";
 function executeBybitLiveTrade($side, $qty, $price) {
     $apiKey = $_ENV['BYBIT_API_KEY'] ?? '';
     $apiSecret = $_ENV['BYBIT_SECRET_KEY'] ?? '';
-    if (empty($apiKey) || empty($apiSecret)) { return ["success" => true, "message" => "SIMULATED $side: " . number_format($qty, 6) . " BTC"]; }
+    if (empty($apiKey) || empty($apiSecret)) { 
+        return ["success" => true, "message" => "SIMULATED $side: " . number_format($qty, 6) . " BTC"]; 
+    }
 
     $timestamp = round(microtime(true) * 1000);
     $recvWindow = "5000";
@@ -238,12 +260,13 @@ function executeBybitLiveTrade($side, $qty, $price) {
         'X-BAPI-TIMESTAMP: ' . $timestamp, 'X-BAPI-RECV-WINDOW: ' . $recvWindow,
         'Content-Type: application/json'
     ]);
+    curl_setopt($ch, CURLOPT_TIMEOUT, 15);
     $response = curl_exec($ch);
     curl_close($ch);
     $result = json_decode($response, true);
     
     if (isset($result['retCode']) && $result['retCode'] === 0) return ["success" => true, "message" => "LIVE EXECUTED!"];
-    else return ["success" => false, "message" => "Bybit Error: " . ($result['retMsg'] ?? 'Unknown')];
+    return ["success" => false, "message" => "Bybit Error: " . ($result['retMsg'] ?? 'Unknown')];
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] !== 'chat') {
@@ -259,11 +282,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 $_SESSION['usd_balance'] -= $trade_amount;
                 $_SESSION['btc_balance'] += $btc_bought;
                 $_SESSION['open_trade'] = ['entry_price' => $current_price, 'amount_btc' => $btc_bought];
-                
-                $_SESSION['trade_journal'][] = [
-                    'type' => 'SPOT BUY', 'price' => $current_price, 'amount' => $btc_bought, 'pnl' => 0, 'time' => date('H:i:s')
-                ];
-                
+                $_SESSION['trade_journal'][] = ['type' => 'SPOT BUY', 'price' => $current_price, 'amount' => $btc_bought, 'pnl' => 0, 'time' => date('H:i:s')];
                 $message = $tradeResult['message']; $messageType = "success";
             } else { $message = $tradeResult['message']; $messageType = "error"; }
         } 
@@ -276,11 +295,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 $_SESSION['usd_balance'] += $usd_earned;
                 $_SESSION['btc_balance'] = 0;
                 $_SESSION['open_trade'] = null;
-                
-                $_SESSION['trade_journal'][] = [
-                    'type' => 'SPOT SELL', 'price' => $current_price, 'amount' => $btc_to_sell, 'pnl' => $profit, 'time' => date('H:i:s')
-                ];
-                
+                $_SESSION['trade_journal'][] = ['type' => 'SPOT SELL', 'price' => $current_price, 'amount' => $btc_to_sell, 'pnl' => $profit, 'time' => date('H:i:s')];
                 $message = $tradeResult['message'] . " PnL: $" . number_format($profit, 2); $messageType = "success";
             } else { $message = $tradeResult['message']; $messageType = "error"; }
         } else { $message = "Insufficient funds."; $messageType = "error"; }
@@ -304,11 +319,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             $profit = $payout - $bet['stake'];
             $_SESSION['usd_balance'] += $payout;
             $_SESSION['open_binary'] = null;
-            
-            $_SESSION['trade_journal'][] = [
-                'type' => 'BINARY ' . $bet['direction'], 'price' => $current_price, 'amount' => $bet['stake'], 'pnl' => $profit, 'time' => date('H:i:s')
-            ];
-
+            $_SESSION['trade_journal'][] = ['type' => 'BINARY ' . $bet['direction'], 'price' => $current_price, 'amount' => $bet['stake'], 'pnl' => $profit, 'time' => date('H:i:s')];
             $message = "Cashed Out! PnL: $" . number_format($profit, 2); $messageType = "success";
         }
     }
@@ -320,11 +331,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             $_SESSION['usd_balance'] += $payout;
             $profit = $payout - $bet['stake'];
             $_SESSION['open_binary'] = null;
-            
-            $_SESSION['trade_journal'][] = [
-                'type' => 'BINARY EXPIRY', 'price' => $current_price, 'amount' => $bet['stake'], 'pnl' => $profit, 'time' => date('H:i:s')
-            ];
-
+            $_SESSION['trade_journal'][] = ['type' => 'BINARY EXPIRY', 'price' => $current_price, 'amount' => $bet['stake'], 'pnl' => $profit, 'time' => date('H:i:s')];
             $message = $isWin ? "WIN! +$" . number_format($profit, 2) : "LOSS. -$" . number_format($bet['stake'], 2);
             $messageType = $isWin ? "success" : "error";
         }
@@ -345,7 +352,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     }
 }
 ?>
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -376,60 +382,37 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         * { box-sizing: border-box; margin: 0; padding: 0; font-family: var(--font-main); -webkit-tap-highlight-color: transparent; }
         body { background-color: var(--bg-base); color: var(--text-main); height: 100vh; height: 100dvh; display: flex; overflow: hidden; font-size: 13px; }
 
-        /* --- SIDEBAR --- */
         .sidebar { width: 75px; background: var(--bg-panel); border-right: 1px solid var(--border-color); display: flex; flex-direction: column; align-items: center; padding: 20px 0; gap: 25px; z-index: 10; flex-shrink: 0; }
         .sidebar-logo { width: 45px; height: 45px; background: linear-gradient(135deg, var(--accent-gold), #b8860b); border-radius: 12px; display: flex; align-items: center; justify-content: center; font-weight: 800; color: #000; font-size: 20px; margin-bottom: 20px; box-shadow: 0 0 20px rgba(243, 186, 47, 0.4); }
         .nav-item { color: var(--text-muted); font-size: 20px; cursor: pointer; padding: 14px; border-radius: 10px; transition: all 0.2s; text-decoration: none; display: flex; justify-content: center; width: 50px; }
         .nav-item:hover, .nav-item.active { background: rgba(255,255,255,0.05); color: var(--accent-gold); }
         .nav-item.active { border-left: 3px solid var(--accent-gold); border-radius: 0 10px 10px 0; }
 
-        /* --- MAIN LAYOUT --- */
         .main-content { flex: 1; display: flex; flex-direction: column; overflow-y: auto; padding: 15px; gap: 15px; height: 100%; }
         
-        /* --- TOP BAR --- */
         .top-bar { display: flex; justify-content: space-between; align-items: center; padding-bottom: 10px; flex-shrink: 0; }
         .ticker-info { display: flex; align-items: baseline; gap: 15px; }
         .ticker-symbol { font-size: 24px; font-weight: 700; display: flex; align-items: center; gap: 10px; }
         .btc-icon { width: 26px; height: 26px; background: #f7931a; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; color: white; font-weight: bold; font-size: 15px;}
         .ticker-price { font-size: 28px; font-family: var(--font-mono); font-weight: 700; color: var(--accent-green); }
         
-        /* --- DESKTOP GRID LAYOUT --- */
-        .dashboard-grid { 
-            display: grid; 
-            grid-template-columns: 1fr 380px; 
-            gap: 15px; 
-            flex: 1;
-            min-height: 0;
-        }
-        
+        .dashboard-grid { display: grid; grid-template-columns: 1fr 380px; gap: 15px; flex: 1; min-height: 0; }
         .left-column { display: flex; flex-direction: column; gap: 15px; min-height: 0; }
         .right-column { display: flex; flex-direction: column; gap: 15px; overflow-y: auto; padding-right: 5px; }
 
-        /* --- PANEL STYLING --- */
-        .panel { 
-            background: var(--bg-panel); 
-            border-radius: 16px; 
-            padding: 18px; 
-            box-shadow: 0 4px 25px rgba(0,0,0,0.3); 
-            display: flex; 
-            flex-direction: column; 
-            border: 1px solid var(--border-color);
-        }
+        .panel { background: var(--bg-panel); border-radius: 16px; padding: 18px; box-shadow: 0 4px 25px rgba(0,0,0,0.3); display: flex; flex-direction: column; border: 1px solid var(--border-color); }
         .panel-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; }
         .panel-title { font-size: 13px; color: var(--text-muted); font-weight: 600; text-transform: uppercase; letter-spacing: 1px; display: flex; align-items: center; gap: 10px; }
 
-        /* --- CHART AREA --- */
         .chart-panel { flex: 1; padding: 15px; min-height: 350px; }
         #chart-container { flex: 1; width: 100%; position: relative; border-radius: 12px; overflow: hidden; background: var(--bg-base); }
         canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: block; }
 
-        /* --- TIMEFRAME SELECTOR --- */
         .timeframe-selector { display: flex; gap: 5px; background: var(--bg-base); padding: 3px; border-radius: 6px; overflow-x: auto; max-width: 100%; scrollbar-width: none; }
         .timeframe-selector::-webkit-scrollbar { display: none; }
         .tf-btn { background: transparent; border: none; color: var(--text-muted); padding: 4px 8px; border-radius: 4px; cursor: pointer; font-size: 11px; font-weight: 600; transition: 0.2s; white-space: nowrap;}
         .tf-btn.active { background: var(--bg-hover); color: var(--accent-gold); }
 
-        /* --- 1. BINARY OPTIONS PANEL --- */
         .binary-panel { border: 1px solid rgba(243, 186, 47, 0.4); background: linear-gradient(145deg, #1a1810 0%, var(--bg-panel) 100%); box-shadow: 0 8px 30px rgba(243, 186, 47, 0.1); flex-shrink: 0; }
         .binary-panel .panel-title { color: var(--accent-gold); font-size: 14px; }
         
@@ -446,7 +429,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         .active-binary-box { background: rgba(243, 186, 47, 0.1); border: 1px solid var(--accent-gold); padding: 15px; border-radius: 12px; text-align: center; font-family: var(--font-mono); }
         .timer-display { font-size: 32px; font-weight: bold; color: var(--accent-gold); margin: 5px 0; text-shadow: 0 0 15px rgba(243,186,47,0.5); }
 
-        /* --- 2. AI PANEL --- */
         .ai-panel { border: 1px solid rgba(41, 98, 255, 0.2); background: linear-gradient(180deg, #0d111a 0%, var(--bg-panel) 100%); position: relative; overflow: hidden; flex-shrink: 0; }
         .ai-panel::before { content: ''; position: absolute; top: -50px; left: -50px; width: 150px; height: 150px; background: radial-gradient(circle, rgba(41,98,255,0.15) 0%, transparent 70%); border-radius: 50%; }
         .ai-panel .panel-title { color: var(--accent-blue); font-size: 14px; }
@@ -460,7 +442,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         .ai-stat-label { color: var(--text-muted); }
         .ai-stat-value { font-family: var(--font-mono); font-weight: 600; }
 
-        /* --- 3. PRICE ALERTS PANEL --- */
         .alert-panel { border: 1px solid rgba(41, 98, 255, 0.5); background: linear-gradient(180deg, rgba(41, 98, 255, 0.05) 0%, var(--bg-panel) 100%); flex-shrink: 0; }
         .alert-panel .panel-title { color: var(--accent-blue); font-size: 14px; }
         .alert-controls { display: flex; gap: 10px; margin-bottom: 15px; }
@@ -469,7 +450,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         .btn-alert { background: rgba(41, 98, 255, 0.1); border: 1px solid var(--accent-blue); color: var(--accent-blue); padding: 12px; border-radius: 8px; font-size: 14px; font-weight: bold; cursor: pointer; transition: 0.2s; width: 100%; }
         .btn-alert:hover { background: rgba(41, 98, 255, 0.2); }
 
-        /* --- 4. SPOT EXECUTION PANEL --- */
         .spot-panel { border: 1px solid rgba(14, 203, 129, 0.4); background: linear-gradient(180deg, rgba(14, 203, 129, 0.05) 0%, var(--bg-panel) 100%); flex-shrink: 0; }
         .spot-panel .panel-title { color: var(--accent-green); }
         .wallet-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 15px;}
@@ -490,7 +470,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         .text-gold { color: var(--accent-gold) !important; }
         .bg-green { background: rgba(14, 203, 129, 0.15); border: 1px solid var(--accent-green); color: var(--accent-green); }
 
-        /* --- NEW PAGE STYLES --- */
         .page-container { display: flex; flex-direction: column; gap: 15px; padding-bottom: 80px; }
         .page-header { font-size: 24px; font-weight: 700; margin-bottom: 10px; color: var(--text-main); }
         
@@ -505,7 +484,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         .settings-label { display: block; margin-bottom: 8px; color: var(--text-muted); font-size: 12px; }
         .settings-input { width: 100%; padding: 12px; background: rgba(0,0,0,0.4); border: 1px solid var(--border-color); border-radius: 8px; color: white; margin-bottom: 15px; }
 
-        /* --- PROFESSOR FELIX CHAT PAGE --- */
         .chat-page-wrapper { display: flex; flex-direction: column; height: 100dvh; width: 100%; background: var(--bg-base); padding: 15px; padding-bottom: 80px; }
         .chat-container { display: flex; flex-direction: column; flex: 1; background: var(--bg-panel); border-radius: 20px; border: 1px solid var(--border-color); overflow: hidden; width: 100%; max-width: 900px; margin: 0 auto; box-shadow: 0 10px 40px rgba(0,0,0,0.5); }
         .chat-header { padding: 20px; border-bottom: 1px solid var(--border-color); background: rgba(0,0,0,0.3); display: flex; align-items: center; gap: 15px; }
@@ -524,25 +502,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         
         #image-preview-container { display: none; position: absolute; bottom: 80px; left: 20px; background: var(--bg-panel); padding: 5px; border-radius: 8px; border: 1px solid var(--accent-blue); z-index: 10; }
         #image-preview { height: 50px; border-radius: 4px; }
-        #clear-image-btn { background: var(--accent-red); color: white; border: none; border-radius: 50%; width: 20px; height: 20px; position: absolute; top: -10px; right: -10px; cursor: pointer; font-size: 10px; padding: 0; width: 20px; height: 20px; display: flex; align-items: center; justify-content: center;}
+        #clear-image-btn { background: var(--accent-red); color: white; border: none; border-radius: 50%; width: 20px; height: 20px; position: absolute; top: -10px; right: -10px; cursor: pointer; font-size: 10px; padding: 0; display: flex; align-items: center; justify-content: center;}
 
-        /* --- CHAT FORMATTING --- */
         .msg-ai b, .msg-ai strong { color: var(--accent-gold); font-weight: 700; }
 
-        /* --- RESPONSIVE MOBILE --- */
         @media (max-width: 1024px) {
             body { height: 100dvh; overflow: hidden; } 
             .main-content { padding: 10px; padding-top: 40px; overflow-y: auto; padding-bottom: 80px; }
-            
             .dashboard-grid { display: flex; flex-direction: column; gap: 15px; }
             .left-column, .right-column { display: contents; }
-            
             .chart-panel { order: 0; min-height: 320px; height: 320px; flex: none; }
             .binary-panel { order: 1; }
             .ai-panel { order: 2; }
             .alert-panel { order: 3; }
             .spot-panel { order: 4; }
-
             .chat-page-wrapper { padding: 10px; padding-top: 40px; padding-bottom: 70px; }
             .chat-container { border-radius: 16px; }
             .binary-controls { grid-template-columns: 1fr; }
@@ -590,11 +563,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 
                 <div class="chat-input-area">
                     <input type="file" id="image-upload" accept="image/*" style="display: none;" onchange="handleImageUpload(event)">
-                    
                     <button class="btn-image-upload" onclick="document.getElementById('image-upload').click()"><i class="fas fa-image"></i></button>
-                    
                     <input type="text" id="chat-input" placeholder="Ask Professor Felix..." onkeypress="handleChatEnter(event)">
-                    
                     <button onclick="sendChatMessage()"><i class="fas fa-paper-plane"></i></button>
                     
                     <div id="image-preview-container">
@@ -663,13 +633,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                     <?php else: ?>
                         <table class="journal-table">
                             <thead>
-                                <tr>
-                                    <th>Time</th>
-                                    <th>Type</th>
-                                    <th>Price</th>
-                                    <th>Amount</th>
-                                    <th>PnL</th>
-                                </tr>
+                                <tr><th>Time</th><th>Type</th><th>Price</th><th>Amount</th><th>PnL</th></tr>
                             </thead>
                             <tbody>
                                 <?php foreach (array_reverse($_SESSION['trade_journal']) as $log): ?>
@@ -694,21 +658,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         <div class="main-content">
             <div class="page-container">
                 <div class="page-header"><i class="fas fa-cog text-muted"></i> Terminal Settings</div>
-                
                 <div class="settings-group">
                     <h3 style="margin-bottom: 15px; font-size: 16px;">API Integrations</h3>
                     <label class="settings-label">Bybit API Key</label>
                     <input type="password" class="settings-input" value="••••••••••••••••••••••••••••" readonly>
-                    
                     <label class="settings-label">Bybit Secret Key</label>
                     <input type="password" class="settings-input" value="••••••••••••••••••••••••••••" readonly>
-
                     <label class="settings-label">Groq API Key (Professor Felix)</label>
                     <input type="password" class="settings-input" value="••••••••••••••••••••••••••••" readonly>
-                    
                     <div style="font-size: 11px; color: var(--text-muted);">*For security, API keys must be updated directly in the .env file in your Codespace.</div>
                 </div>
-
                 <div class="settings-group">
                     <h3 style="margin-bottom: 15px; font-size: 16px;">Preferences</h3>
                     <label class="settings-label">Default Chart Timeframe</label>
@@ -717,7 +676,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                         <option>5 Minutes (5m)</option>
                         <option>15 Minutes (15m)</option>
                     </select>
-                    
                     <button class="btn btn-buy" style="margin-top: 10px;" onclick="alert('Settings saved successfully!')">Save Preferences</button>
                 </div>
             </div>
@@ -895,7 +853,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 const dpr = window.devicePixelRatio || 1;
                 canvas.width = rect.width * dpr;
                 canvas.height = rect.height * dpr;
-                ctx.scale(dpr, dpr);
+                ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
                 drawChart();
             }
             
@@ -986,8 +944,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 ctx.moveTo(0, currentY); ctx.lineTo(width, currentY); ctx.stroke(); ctx.setLineDash([]); 
             }
 
+            let ws = null;
             function connectWebSocket() {
-                const ws = new WebSocket('wss://stream.bybit.com/v5/public/spot');
+                if (ws && ws.readyState <= 1) return;
+                ws = new WebSocket('wss://stream.bybit.com/v5/public/spot');
                 ws.onopen = () => { ws.send(JSON.stringify({ "op": "subscribe", "args": ["publicTrade.BTCUSDT"] })); };
                 ws.onmessage = (event) => {
                     const data = JSON.parse(event.data);
@@ -1114,10 +1074,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 formData.append('ajax', '1');
                 
                 fetch('trading.php', { method: 'POST', body: formData })
-                .then(res => res.json()).then(data => { 
-                    if (data.success) alert(data.message); 
-                    else alert(data.message); 
-                });
+                .then(res => res.json()).then(data => { alert(data.message); });
             }
 
             function calculateRisk() {
@@ -1136,7 +1093,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 
                 fetch('trading.php', { method: 'POST', body: formData })
                 .then(res => res.json()).then(data => {
-                    if (data.success) alert(data.message), window.location.reload();
+                    if (data.success) { alert(data.message); window.location.reload(); }
                     else alert(data.message);
                 });
             }
@@ -1147,7 +1104,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             setTimeout(runQuantAI, 1000);
         }
 
-        // CHAT LOGIC (Vision AI)
+        // CHAT LOGIC (Groq Vision AI)
         let selectedImageBase64 = "";
 
         window.handleImageUpload = function(event) {
@@ -1214,9 +1171,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 const tempElement = document.getElementById(tempId);
                 if (tempElement) tempElement.remove();
                 
-                // Auto-format markdown bold to HTML bold
                 let formattedReply = data.reply.replace(/\*\*(.*?)\*\*/g, '<b>$1</b>');
-                // Auto-format markdown headers (like ###) to plain text
                 formattedReply = formattedReply.replace(/^#+\s*/gm, '');
                 
                 chatWindow.innerHTML += `<div class="msg msg-ai">${formattedReply}</div>`;
