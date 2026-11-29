@@ -155,7 +155,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'analyze') {
 }
 
 // ==========================================
-// 4. GROQ CHAT (VISION AI) — FIXED
+// 4. GROQ CHAT (VISION AI)
 // ==========================================
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'chat') {
     $userMessage = trim($_POST['message'] ?? '');
@@ -176,7 +176,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     }
 
     if (!empty($imageData)) {
-        // Groq accepts data URLs directly in image_url
         $userContent[] = ["type" => "image_url", "image_url" => ["url" => $imageData]];
     }
 
@@ -184,21 +183,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     
     $systemPrompt = "You are Professor Felix, an expert crypto trading tutor and senior software engineer. Address the user as Mr. Felix. Keep answers concise. IMPORTANT: Do not use markdown bold (**) or markdown headers (#) in your responses. Use plain text with line breaks only. The user is currently looking at the {$currentTf} chart timeframe. You are running inside the FFB Quant Terminal, which he built with your help. If he asks about coding, explain PHP, JavaScript, or API integrations clearly.";
     
-    // Groq currently supports these models:
-    //  - llama-3.2-90b-vision-preview (vision)
-    //  - llama-3.2-11b-vision-preview (vision)
-    //  - llama-3.3-70b-versatile (text, recommended)
-    //  - llama-3.1-8b-instant (text, fast/cheap)
     $model = !empty($imageData) ? "llama-3.2-11b-vision-preview" : "llama-3.1-8b-instant";
     
-    // Build message array — only include text-only history entries
     $messages = [["role" => "system", "content" => $systemPrompt]];
     foreach (array_slice($_SESSION['chat_history'], -5, 5) as $hist) {
-        if (is_array($hist['content'])) continue; // skip image-bearing past turns
+        if (is_array($hist['content'])) continue;
         if ($hist['content'] === "[Image Uploaded]") continue;
         $messages[] = ["role" => $hist['role'], "content" => $hist['content']];
     }
-    // Replace the last user entry (which we just pushed) with the multimodal version
     if (count($messages) > 1 && end($messages)['role'] === 'user') {
         array_pop($messages);
     }
@@ -536,12 +528,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 
     <div class="sidebar">
         <div class="sidebar-logo">F</div>
-        <a href="trading.php" class="nav-item <?php echo ($view === 'terminal' && $page !== 'ai_chat') ? 'active' : ''; ?>" title="Terminal"><i class="fas fa-chart-line"></i></a>
-        <a href="trading.php?view=markets" class="nav-item <?php echo ($view === 'markets') ? 'active' : ''; ?>" title="Market Radar"><i class="fas fa-globe"></i></a>
-        <a href="trading.php?view=portfolio" class="nav-item <?php echo ($view === 'portfolio') ? 'active' : ''; ?>" title="Portfolio"><i class="fas fa-wallet"></i></a>
-        <a href="trading.php?view=journal" class="nav-item <?php echo ($view === 'journal') ? 'active' : ''; ?>" title="Trade Journal"><i class="fas fa-book"></i></a>
-        <a href="trading.php?page=ai_chat" class="nav-item <?php echo ($page === 'ai_chat') ? 'active' : ''; ?>" title="Professor Felix"><i class="fas fa-graduation-cap"></i></a>
-        <a href="trading.php?view=settings" class="nav-item <?php echo ($view === 'settings') ? 'active' : ''; ?>" title="Settings"><i class="fas fa-cog"></i></a>
+        <a href="" class="nav-item <?php echo ($view === 'terminal' && $page !== 'ai_chat') ? 'active' : ''; ?>" title="Terminal"><i class="fas fa-chart-line"></i></a>
+        <a href="?view=markets" class="nav-item <?php echo ($view === 'markets') ? 'active' : ''; ?>" title="Market Radar"><i class="fas fa-globe"></i></a>
+        <a href="?view=portfolio" class="nav-item <?php echo ($view === 'portfolio') ? 'active' : ''; ?>" title="Portfolio"><i class="fas fa-wallet"></i></a>
+        <a href="?view=journal" class="nav-item <?php echo ($view === 'journal') ? 'active' : ''; ?>" title="Trade Journal"><i class="fas fa-book"></i></a>
+        <a href="?page=ai_chat" class="nav-item <?php echo ($page === 'ai_chat') ? 'active' : ''; ?>" title="Professor Felix"><i class="fas fa-graduation-cap"></i></a>
+        <a href="?view=settings" class="nav-item <?php echo ($view === 'settings') ? 'active' : ''; ?>" title="Settings"><i class="fas fa-cog"></i></a>
     </div>
 
     <?php if ($page === 'ai_chat'): ?>
@@ -554,7 +546,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                         <div style="font-size: 12px; color: var(--accent-green);"><i class="fas fa-circle" style="font-size: 8px;"></i> Groq Vision AI Connected</div>
                     </div>
                     <div style="margin-left: auto;">
-                        <a href="trading.php" class="btn" style="width: auto; padding: 10px 18px; font-size: 13px; border: 1px solid var(--border-color); color: var(--text-main); text-decoration: none; background: rgba(255,255,255,0.05); border-radius: 20px;"><i class="fas fa-arrow-left"></i> Back</a>
+                        <a href="" class="btn" style="width: auto; padding: 10px 18px; font-size: 13px; border: 1px solid var(--border-color); color: var(--text-main); text-decoration: none; background: rgba(255,255,255,0.05); border-radius: 20px;"><i class="fas fa-arrow-left"></i> Back</a>
                     </div>
                 </div>
                 <div class="chat-window" id="chat-window">
@@ -587,14 +579,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                     <div class="market-card">
                         <div><div style="font-weight:bold; font-size:16px;">ETH/USDT</div><div class="text-muted" style="font-size:12px;">Ethereum</div></div>
                         <div class="text-green" style="font-family:var(--font-mono); font-size:16px;">$3,345.20</div>
-                    </div>
-                    <div class="market-card">
-                        <div><div style="font-weight:bold; font-size:16px;">SOL/USDT</div><div class="text-muted" style="font-size:12px;">Solana</div></div>
-                        <div class="text-red" style="font-family:var(--font-mono); font-size:16px;">$142.10</div>
-                    </div>
-                    <div class="market-card">
-                        <div><div style="font-weight:bold; font-size:16px;">XRP/USDT</div><div class="text-muted" style="font-size:12px;">Ripple</div></div>
-                        <div class="text-green" style="font-family:var(--font-mono); font-size:16px;">$0.5240</div>
                     </div>
                 </div>
             </div>
@@ -667,16 +651,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                     <label class="settings-label">Groq API Key (Professor Felix)</label>
                     <input type="password" class="settings-input" value="••••••••••••••••••••••••••••" readonly>
                     <div style="font-size: 11px; color: var(--text-muted);">*For security, API keys must be updated directly in the .env file in your Codespace.</div>
-                </div>
-                <div class="settings-group">
-                    <h3 style="margin-bottom: 15px; font-size: 16px;">Preferences</h3>
-                    <label class="settings-label">Default Chart Timeframe</label>
-                    <select class="settings-input">
-                        <option>1 Minute (1m)</option>
-                        <option>5 Minutes (5m)</option>
-                        <option>15 Minutes (15m)</option>
-                    </select>
-                    <button class="btn btn-buy" style="margin-top: 10px;" onclick="alert('Settings saved successfully!')">Save Preferences</button>
                 </div>
             </div>
         </div>
@@ -1028,7 +1002,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 formData.append('duration', duration);
                 formData.append('stake', stake);
                 formData.append('ajax', '1');
-                fetch('trading.php', { method: 'POST', body: formData })
+                fetch('', { method: 'POST', body: formData }) // EMPTY URL
                 .then(res => res.json()).then(data => { if (data.success) window.location.reload(); else alert(data.message); });
             }
 
@@ -1037,7 +1011,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 formData.append('action', 'cash_out_binary');
                 formData.append('current_price', currentPrice);
                 formData.append('ajax', '1');
-                fetch('trading.php', { method: 'POST', body: formData })
+                fetch('', { method: 'POST', body: formData }) // EMPTY URL
                 .then(res => res.json()).then(data => { alert(data.message); window.location.reload(); });
             }
 
@@ -1059,7 +1033,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 formData.append('action', 'resolve_binary');
                 formData.append('current_price', currentPrice);
                 formData.append('ajax', '1');
-                fetch('trading.php', { method: 'POST', body: formData }).then(res => res.json()).then(data => { alert(data.message); window.location.reload(); });
+                fetch('', { method: 'POST', body: formData }).then(res => res.json()).then(data => { alert(data.message); window.location.reload(); }); // EMPTY URL
             }
 
             window.setAlert = function() {
@@ -1073,7 +1047,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 formData.append('target', target);
                 formData.append('ajax', '1');
                 
-                fetch('trading.php', { method: 'POST', body: formData })
+                fetch('', { method: 'POST', body: formData }) // EMPTY URL
                 .then(res => res.json()).then(data => { alert(data.message); });
             }
 
@@ -1091,7 +1065,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 formData.append('amount', document.getElementById('calculated-risk').innerText.split('$')[1]);
                 formData.append('ajax', '1');
                 
-                fetch('trading.php', { method: 'POST', body: formData })
+                fetch('', { method: 'POST', body: formData }) // EMPTY URL
                 .then(res => res.json()).then(data => {
                     if (data.success) { alert(data.message); window.location.reload(); }
                     else alert(data.message);
@@ -1166,7 +1140,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 formData.append('image_data', selectedImageBase64);
             }
 
-            fetch('trading.php', { method: 'POST', body: formData })
+            fetch('', { method: 'POST', body: formData }) // EMPTY URL
             .then(res => res.json()).then(data => {
                 const tempElement = document.getElementById(tempId);
                 if (tempElement) tempElement.remove();
