@@ -183,14 +183,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     
     $systemPrompt = "You are Professor Felix, an expert crypto trading tutor and senior software engineer. Address the user as Mr. Felix. Keep answers concise. IMPORTANT: Do not use markdown bold (**) or markdown headers (#) in your responses. Use plain text with line breaks only. The user is currently looking at the {$currentTf} chart timeframe. You are running inside the FFB Quant Terminal, which he built with your help. If he asks about coding, explain PHP, JavaScript, or API integrations clearly.";
     
-    $model = !empty($imageData) ? "llama-3.2-11b-vision-preview" : "llama-3.1-8b-instant";
+    // Groq supported models:
+    // Vision + Text: qwen/qwen3.8-27b
+    $model = "qwen/qwen3.8-27b";
     
+    // Build message array — only include text-only history entries
     $messages = [["role" => "system", "content" => $systemPrompt]];
     foreach (array_slice($_SESSION['chat_history'], -5, 5) as $hist) {
-        if (is_array($hist['content'])) continue;
+        if (is_array($hist['content'])) continue; // skip image-bearing past turns
         if ($hist['content'] === "[Image Uploaded]") continue;
         $messages[] = ["role" => $hist['role'], "content" => $hist['content']];
     }
+    
     if (count($messages) > 1 && end($messages)['role'] === 'user') {
         array_pop($messages);
     }
