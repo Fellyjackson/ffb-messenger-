@@ -1,8 +1,10 @@
 <?php
+// ==========================================
+// 1. SECURE ENVIRONMENT LOADER & TIME SYNC
+// ==========================================
+// Force UTC timezone to help with Bybit timestamp errors
 date_default_timezone_set('UTC');
-// ==========================================
-// 1. SECURE ENVIRONMENT LOADER
-// ==========================================
+
 $envFile = __DIR__ . '/.env';
 if (file_exists($envFile)) {
     $lines = file($envFile, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
@@ -184,14 +186,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     
     $systemPrompt = "You are Professor Felix, an expert crypto trading tutor and senior software engineer. Address the user as Mr. Felix. Keep answers concise. IMPORTANT: Do not use markdown bold (**) or markdown headers (#) in your responses. Use plain text with line breaks only. The user is currently looking at the {$currentTf} chart timeframe. You are running inside the FFB Quant Terminal, which he built with your help. If he asks about coding, explain PHP, JavaScript, or API integrations clearly.";
     
-    // Groq supported models:
-    // Vision + Text: qwen/qwen3.8-27b
     $model = "qwen/qwen3.8-27b";
     
-    // Build message array — only include text-only history entries
     $messages = [["role" => "system", "content" => $systemPrompt]];
     foreach (array_slice($_SESSION['chat_history'], -5, 5) as $hist) {
-        if (is_array($hist['content'])) continue; // skip image-bearing past turns
+        if (is_array($hist['content'])) continue;
         if ($hist['content'] === "[Image Uploaded]") continue;
         $messages[] = ["role" => $hist['role'], "content" => $hist['content']];
     }
@@ -228,7 +227,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 }
 
 // ==========================================
-// 5. TRADING LOGIC
+// 5. BYBIT API TIME SYNC HELPER
+// ==========================================
+// This fetches the exact time from Bybit to prevent req_timestamp invalid errors
+function getBybitServerTime() {
+    $ch = curl_init("https://api.bybit.com/v5/market/time");
+    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+    curl_setopt($ch, CURLOPT_TIMEOUT, 5);
+    $response = curl_exec($ch);
+    curl_close($ch);
+    $result = json_decode($response, true);
+    if (isset($result['time'])) {
+        return $result['time']; // Returns Bybit's server time in milliseconds
+    }
+    return round(microtime(true) * 1000); // Fallback to local time if API fails
+}
+
+// ==========================================
+// 6. TRADING LOGIC
 // ==========================================
 $message = ""; $messageType = "";
 
@@ -239,12 +255,29 @@ function executeBybitLiveTrade($side, $qty, $price) {
         return ["success" => true, "message" => "SIMULATED $side: " . number_format($qty, 6) . " BTC"]; 
     }
 
-    $timestamp = round(microtime(true) * 1000);
+    // 1. Get exact Bybit server time
+    $timestamp = getBybitServerTime();
+    // 2. Increase window to 20 seconds to allow for InfinityFree lag
     $recvWindow = "20000";
     $endpoint = "https://api.bybit.com/v5/order/create";
+    
+    // 3. Format quantity strictly as a string with 6 decimals
     $qtyString = number_format((float)$qty, 6, '.', '');
-    $params = ["category" => "spot", "symbol" => "BTCUSDT", "side" => strtoupper($side), "orderType" => "Market", "qty" => $qtyString];
-    $paramStr = json_encode($params);
+    
+    // 4. Bybit V5 requires params to be sorted alphabetically for signature
+    $params = [
+        "category" => "spot", 
+        "symbol" => "BTCUSDT", 
+        "side" => strtoupper($side), 
+        "orderType" => "Market", 
+        "qty" => $qtyString
+    ];
+    ksort($params); // Sort keys alphabetically
+
+    // 5. Create the JSON string EXACTLY as Bybit expects it
+    $paramStr = json_encode($params, JSON_UNESCAPED_SLASHES);
+    
+    // 6. Generate Signature
     $signatureStr = $timestamp . $apiKey . $recvWindow . $paramStr;
     $signature = hash_hmac('sha256', $signatureStr, $apiSecret);
 
@@ -253,8 +286,10 @@ function executeBybitLiveTrade($side, $qty, $price) {
     curl_setopt($ch, CURLOPT_POST, true);
     curl_setopt($ch, CURLOPT_POSTFIELDS, $paramStr);
     curl_setopt($ch, CURLOPT_HTTPHEADER, [
-        'X-BAPI-API-KEY: ' . $apiKey, 'X-BAPI-SIGN: ' . $signature,
-        'X-BAPI-TIMESTAMP: ' . $timestamp, 'X-BAPI-RECV-WINDOW: ' . $recvWindow,
+        'X-BAPI-API-KEY: ' . $apiKey, 
+        'X-BAPI-SIGN: ' . $signature,
+        'X-BAPI-TIMESTAMP: ' . $timestamp, 
+        'X-BAPI-RECV-WINDOW: ' . $recvWindow,
         'Content-Type: application/json'
     ]);
     curl_setopt($ch, CURLOPT_TIMEOUT, 15);
@@ -262,7 +297,9 @@ function executeBybitLiveTrade($side, $qty, $price) {
     curl_close($ch);
     $result = json_decode($response, true);
     
-    if (isset($result['retCode']) && $result['retCode'] === 0) return ["success" => true, "message" => "LIVE EXECUTED!"];
+    if (isset($result['retCode']) && $result['retCode'] === 0) {
+        return ["success" => true, "message" => "LIVE EXECUTED! Order ID: " . $result['result']['orderId']];
+    }
     return ["success" => false, "message" => "Bybit Error: " . ($result['retMsg'] ?? 'Unknown')];
 }
 
@@ -295,7 +332,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 $_SESSION['trade_journal'][] = ['type' => 'SPOT SELL', 'price' => $current_price, 'amount' => $btc_to_sell, 'pnl' => $profit, 'time' => date('H:i:s')];
                 $message = $tradeResult['message'] . " PnL: $" . number_format($profit, 2); $messageType = "success";
             } else { $message = $tradeResult['message']; $messageType = "error"; }
-        } else { $message = "Insufficient funds."; $messageType = "error"; }
+        } else { $message = "Insufficient funds or trade already open."; $messageType = "error"; }
     }
     elseif ($action === 'binary_call' || $action === 'binary_put') {
         $stake = floatval($_POST['stake'] ?? 10);
