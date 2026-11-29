@@ -1028,16 +1028,42 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 } catch (e) { console.error("AI Error:", e); }
             }
 
-            window.updateBinaryPnL = function(price) {
-                if (!openBinary || !document.getElementById('binary-pnl')) return;
-                const pnlEl = document.getElementById('binary-pnl');
-                let isWinning = (openBinary.direction === 'CALL' && price > openBinary.entry_price) || (openBinary.direction === 'PUT' && price < openBinary.entry_price);
-                const cashOutValue = isWinning ? (openBinary.stake * 1.50) : (openBinary.stake * 0.50);
-                const profit = cashOutValue - openBinary.stake;
-                
-                if (profit >= 0) { pnlEl.innerText = `Cash Out: +$${profit.toFixed(2)}`; pnlEl.className = 'live-pnl text-green'; }
-                else { pnlEl.innerText = `Cash Out: -$${Math.abs(profit).toFixed(2)}`; pnlEl.className = 'live-pnl text-red'; }
-            }
+        window.updateBinaryPnL = function(price) {
+    if (!openBinary || !document.getElementById('binary-pnl')) return;
+    const pnlEl = document.getElementById('binary-pnl');
+    
+    // Determine if the trade is currently winning or losing
+    let isWinning = (openBinary.direction === 'CALL' && price > openBinary.entry_price) || 
+                    (openBinary.direction === 'PUT' && price < openBinary.entry_price);
+    
+    // Calculate the percentage price difference from entry
+    let priceDiffPercent = ((price - openBinary.entry_price) / openBinary.entry_price) * 100;
+    
+    // If it's a PUT (short), the price difference is inverted
+    if (openBinary.direction === 'PUT') {
+        priceDiffPercent = -priceDiffPercent;
+    }
+
+    // Calculate dynamic profit/loss
+    // Base payout is 90% if winning, -100% if losing.
+    let profit = 0;
+    
+    if (isWinning) {
+        // Scale the profit based on the % move (e.g., if price moves up 0.1%, profit scales up)
+        // We use a multiplier here to make it move faster. Feel free to adjust the '100' multiplier.
+        profit = (openBinary.stake * 0.9) + (openBinary.stake * (Math.abs(priceDiffPercent) * 100)); 
+        pnlEl.innerText = `Cash Out: +$${profit.toFixed(2)}`;
+        pnlEl.className = 'live-pnl text-green';
+    } else {
+        // If losing, show the dynamic loss scaling down
+        profit = (openBinary.stake * -1) + (openBinary.stake * (Math.abs(priceDiffPercent) * 100));
+        // Cap the maximum loss at the stake amount (you can't lose more than you put in)
+        if (profit < (openBinary.stake * -1)) profit = openBinary.stake * -1;
+        
+        pnlEl.innerText = `Cash Out: -$${Math.abs(profit).toFixed(2)}`;
+        pnlEl.className = 'live-pnl text-red';
+    }
+}
 
             window.executeBinary = function(action) {
                 const duration = document.getElementById('binary-duration').value;
