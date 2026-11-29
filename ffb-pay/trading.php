@@ -2,7 +2,6 @@
 // ==========================================
 // 1. SECURE ENVIRONMENT LOADER & TIME SYNC
 // ==========================================
-// Force UTC timezone to help with Bybit timestamp errors
 date_default_timezone_set('UTC');
 
 $envFile = __DIR__ . '/.env';
@@ -229,7 +228,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 // ==========================================
 // 5. BYBIT API TIME SYNC HELPER
 // ==========================================
-// This fetches the exact time from Bybit to prevent req_timestamp invalid errors
 function getBybitServerTime() {
     $ch = curl_init("https://api.bybit.com/v5/market/time");
     curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
@@ -238,9 +236,9 @@ function getBybitServerTime() {
     curl_close($ch);
     $result = json_decode($response, true);
     if (isset($result['time'])) {
-        return $result['time']; // Returns Bybit's server time in milliseconds
+        return $result['time']; 
     }
-    return round(microtime(true) * 1000); // Fallback to local time if API fails
+    return round(microtime(true) * 1000); 
 }
 
 // ==========================================
@@ -251,20 +249,18 @@ $message = ""; $messageType = "";
 function executeBybitLiveTrade($side, $qty, $price) {
     $apiKey = $_ENV['BYBIT_API_KEY'] ?? '';
     $apiSecret = $_ENV['BYBIT_SECRET_KEY'] ?? '';
+    
     if (empty($apiKey) || empty($apiSecret)) { 
         return ["success" => true, "message" => "SIMULATED $side: " . number_format($qty, 6) . " BTC"]; 
     }
 
-    // 1. Get exact Bybit server time
     $timestamp = getBybitServerTime();
-    // 2. Increase window to 20 seconds to allow for InfinityFree lag
     $recvWindow = "20000";
     $endpoint = "https://api.bybit.com/v5/order/create";
     
-    // 3. Format quantity strictly as a string with 6 decimals
+    // Ensure quantity is strictly formatted for Bybit
     $qtyString = number_format((float)$qty, 6, '.', '');
     
-    // 4. Bybit V5 requires params to be sorted alphabetically for signature
     $params = [
         "category" => "spot", 
         "symbol" => "BTCUSDT", 
@@ -272,12 +268,10 @@ function executeBybitLiveTrade($side, $qty, $price) {
         "orderType" => "Market", 
         "qty" => $qtyString
     ];
-    ksort($params); // Sort keys alphabetically
+    ksort($params); 
 
-    // 5. Create the JSON string EXACTLY as Bybit expects it
     $paramStr = json_encode($params, JSON_UNESCAPED_SLASHES);
     
-    // 6. Generate Signature
     $signatureStr = $timestamp . $apiKey . $recvWindow . $paramStr;
     $signature = hash_hmac('sha256', $signatureStr, $apiSecret);
 
@@ -308,11 +302,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     $current_price = floatval($_POST['current_price'] ?? 60000);
 
     if ($action === 'buy' || $action === 'sell') {
-        $trade_amount = floatval($_POST['amount'] ?? 100); 
-        if ($action === 'buy' && $_SESSION['open_trade'] === null && $_SESSION['usd_balance'] >= $trade_amount) {
+        // --- LIVE TEST OVERRIDE ---
+        // We force the trade size to exactly $10.00 to pass Bybit's minimum limit
+        // This ignores the huge fake balance and the slider so you can test safely
+        $trade_amount = 10.00; 
+        
+        if ($action === 'buy' && $_SESSION['open_trade'] === null) {
             $btc_bought = round($trade_amount / $current_price, 6); 
             $tradeResult = executeBybitLiveTrade("Buy", $btc_bought, $current_price);
+            
             if ($tradeResult['success']) {
+                // Update the UI session to reflect the trade (optional visual)
                 $_SESSION['usd_balance'] -= $trade_amount;
                 $_SESSION['btc_balance'] += $btc_bought;
                 $_SESSION['open_trade'] = ['entry_price' => $current_price, 'amount_btc' => $btc_bought];
@@ -323,6 +323,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         elseif ($action === 'sell' && $_SESSION['open_trade'] !== null) {
             $btc_to_sell = round($_SESSION['btc_balance'], 6);
             $tradeResult = executeBybitLiveTrade("Sell", $btc_to_sell, $current_price);
+            
             if ($tradeResult['success']) {
                 $usd_earned = $btc_to_sell * $current_price;
                 $profit = $usd_earned - ($_SESSION['open_trade']['amount_btc'] * $_SESSION['open_trade']['entry_price']);
@@ -332,7 +333,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 $_SESSION['trade_journal'][] = ['type' => 'SPOT SELL', 'price' => $current_price, 'amount' => $btc_to_sell, 'pnl' => $profit, 'time' => date('H:i:s')];
                 $message = $tradeResult['message'] . " PnL: $" . number_format($profit, 2); $messageType = "success";
             } else { $message = $tradeResult['message']; $messageType = "error"; }
-        } else { $message = "Insufficient funds or trade already open."; $messageType = "error"; }
+        } else { 
+            $message = "Please wait for the current trade to close."; 
+            $messageType = "error"; 
+        }
     }
     elseif ($action === 'binary_call' || $action === 'binary_put') {
         $stake = floatval($_POST['stake'] ?? 10);
@@ -1044,7 +1048,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 formData.append('duration', duration);
                 formData.append('stake', stake);
                 formData.append('ajax', '1');
-                fetch('', { method: 'POST', body: formData }) // EMPTY URL
+                fetch('', { method: 'POST', body: formData }) 
                 .then(res => res.json()).then(data => { if (data.success) window.location.reload(); else alert(data.message); });
             }
 
@@ -1053,7 +1057,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 formData.append('action', 'cash_out_binary');
                 formData.append('current_price', currentPrice);
                 formData.append('ajax', '1');
-                fetch('', { method: 'POST', body: formData }) // EMPTY URL
+                fetch('', { method: 'POST', body: formData }) 
                 .then(res => res.json()).then(data => { alert(data.message); window.location.reload(); });
             }
 
@@ -1075,7 +1079,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 formData.append('action', 'resolve_binary');
                 formData.append('current_price', currentPrice);
                 formData.append('ajax', '1');
-                fetch('', { method: 'POST', body: formData }).then(res => res.json()).then(data => { alert(data.message); window.location.reload(); }); // EMPTY URL
+                fetch('', { method: 'POST', body: formData }).then(res => res.json()).then(data => { alert(data.message); window.location.reload(); }); 
             }
 
             window.setAlert = function() {
@@ -1089,7 +1093,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 formData.append('target', target);
                 formData.append('ajax', '1');
                 
-                fetch('', { method: 'POST', body: formData }) // EMPTY URL
+                fetch('', { method: 'POST', body: formData }) 
                 .then(res => res.json()).then(data => { alert(data.message); });
             }
 
@@ -1100,30 +1104,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 document.getElementById('calculated-risk').innerText = `${sliderVal}% = $${riskAmount}`;
             }
 
-         window.executeTrade = function(action) {
-         let amountStr = document.getElementById('calculated-risk').innerText.split('$')[1];
-         let amount = parseFloat(amountStr);
-
-    // SAFETY CHECK: Force a minimum of $25.00 to pass Bybit's lower limit
-    if (amount > 30) { 
-        amount = 25.00; 
-        alert("Testing Mode: Overriding trade amount to $25.00 for safety.");
-    } else if (amount < 25) {
-        amount = 25.00; 
-    }
-
-    const formData = new FormData();
-    formData.append('action', action);
-    formData.append('current_price', currentPrice);
-    formData.append('amount', amount);
-    formData.append('ajax', '1');
-    
-    fetch('', { method: 'POST', body: formData })
-    .then(res => res.json()).then(data => {
-        if (data.success) { alert(data.message); window.location.reload(); }
-        else alert(data.message);
-    });
-}
+            window.executeTrade = function(action) {
+                // The PHP backend now handles the $10 override, so we can just send the action.
+                // We pass a dummy amount here to satisfy the FormData, but PHP will ignore it.
+                const formData = new FormData();
+                formData.append('action', action);
+                formData.append('current_price', currentPrice);
+                formData.append('amount', 10); // Dummy value
+                formData.append('ajax', '1');
+                
+                fetch('', { method: 'POST', body: formData }) 
+                .then(res => res.json()).then(data => {
+                    if (data.success) { alert(data.message); window.location.reload(); }
+                    else alert(data.message);
+                });
+            }
             
             resizeCanvas();
             loadInitialData();
@@ -1193,7 +1188,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 formData.append('image_data', selectedImageBase64);
             }
 
-            fetch('', { method: 'POST', body: formData }) // EMPTY URL
+            fetch('', { method: 'POST', body: formData }) 
             .then(res => res.json()).then(data => {
                 const tempElement = document.getElementById(tempId);
                 if (tempElement) tempElement.remove();
