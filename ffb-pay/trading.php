@@ -179,7 +179,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     
     $systemPrompt = "You are Professor Felix, an expert crypto trading tutor and senior software engineer. Address the user as Mr. Felix. Keep answers concise. IMPORTANT: Do not use markdown bold (**) or markdown headers (#) in your responses. Use plain text with line breaks only. The user is currently looking at the {$currentTf} chart timeframe. You are running inside the FFB Quant Terminal, which he built with your help. If he asks about coding, explain PHP, JavaScript, or API integrations clearly.";
     
-    $model = !empty($imageData) ? "qwen/qwen3.8-27b" : "openai/gpt-oss-20b";
+    // Updated Model names to Groq's current Vision models
+    $model = !empty($imageData) ? "llama-3.2-11b-vision-preview" : "llama3-8b-8192";
     $messages = [["role" => "system", "content" => $systemPrompt]];
     
     foreach (array_slice($_SESSION['chat_history'], -5) as $hist) {
@@ -526,10 +527,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         #clear-image-btn { background: var(--accent-red); color: white; border: none; border-radius: 50%; width: 20px; height: 20px; position: absolute; top: -10px; right: -10px; cursor: pointer; font-size: 10px; padding: 0; width: 20px; height: 20px; display: flex; align-items: center; justify-content: center;}
 
         /* --- CHAT FORMATTING --- */
-        .msg-ai b, .msg-ai strong {
-            color: var(--accent-gold); 
-            font-weight: 700;
-        }
+        .msg-ai b, .msg-ai strong { color: var(--accent-gold); font-weight: 700; }
 
         /* --- RESPONSIVE MOBILE --- */
         @media (max-width: 1024px) {
