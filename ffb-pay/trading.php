@@ -1100,19 +1100,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 document.getElementById('calculated-risk').innerText = `${sliderVal}% = $${riskAmount}`;
             }
 
-            window.executeTrade = function(action) {
-                const formData = new FormData();
-                formData.append('action', action);
-                formData.append('current_price', currentPrice);
-                formData.append('amount', document.getElementById('calculated-risk').innerText.split('$')[1]);
-                formData.append('ajax', '1');
-                
-                fetch('', { method: 'POST', body: formData }) // EMPTY URL
-                .then(res => res.json()).then(data => {
-                    if (data.success) { alert(data.message); window.location.reload(); }
-                    else alert(data.message);
-                });
-            }
+         window.executeTrade = function(action) {
+    // 1. Get the amount from the slider
+    let amountStr = document.getElementById('calculated-risk').innerText.split('$')[1];
+    let amount = parseFloat(amountStr);
+
+    // 2. SAFETY CHECK: Force a minimum of $10.00 for testing Bybit
+    // If the slider calculates $24,882, we temporarily override it to $10 to test the API
+    if (amount > 20) { 
+        amount = 10.00; // Force a $10 trade so you don't accidentally spend $24k
+        alert("Testing Mode: Overriding trade amount to $10.00 for safety.");
+    } else if (amount < 10) {
+        amount = 10.00; // Bybit minimum
+    }
+
+    const formData = new FormData();
+    formData.append('action', action);
+    formData.append('current_price', currentPrice);
+    formData.append('amount', amount);
+    formData.append('ajax', '1');
+    
+    fetch('', { method: 'POST', body: formData })
+    .then(res => res.json()).then(data => {
+        if (data.success) { alert(data.message); window.location.reload(); }
+        else alert(data.message);
+    });
+}
             
             resizeCanvas();
             loadInitialData();
