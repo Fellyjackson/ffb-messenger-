@@ -151,14 +151,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 }
 
 // ==========================================
-// 5. TRADING LOGIC (WITH BYBIT TIME SYNC)
+// 5. TRADING LOGIC
 // ==========================================
 function executeBybitLiveTrade($side, $qty, $price) {
     $apiKey = $_ENV['BYBIT_API_KEY'] ?? '';
     $apiSecret = $_ENV['BYBIT_SECRET_KEY'] ?? '';
     if (empty($apiKey) || empty($apiSecret)) { return ["success" => true, "message" => "SIMULATED LIVE"]; }
 
-    // FETCH BYBIT SERVER TIME TO PREVENT TIMESTAMP ERRORS
     $timeCh = curl_init("https://api.bybit.com/v5/market/time");
     curl_setopt($timeCh, CURLOPT_RETURNTRANSFER, true);
     $timeResponse = curl_exec($timeCh);
@@ -228,10 +227,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     elseif ($action === 'cash_out_binary') {
         if ($_SESSION['open_binary'] !== null) {
             $bet = $_SESSION['open_binary'];
-            $locked_payout = floatval($_POST['locked_payout']); // EXACT amount from UI
+            $locked_payout = floatval($_POST['locked_payout']); 
             $profit = $locked_payout - $bet['stake'];
             
-            $_SESSION['usd_balance'] += $locked_payout; // Add exact amount
+            $_SESSION['usd_balance'] += $locked_payout; 
             $_SESSION['open_binary'] = null;
             
             $_SESSION['trade_journal'][] = ['type' => 'BINARY ' . $bet['direction'], 'price' => $current_price, 'amount' => $bet['stake'], 'pnl' => $profit, 'time' => date('H:i:s')];
@@ -382,7 +381,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         .btn-image-upload { background: transparent !important; border: 1px solid var(--border-color) !important; color: var(--accent-blue) !important; }
         #image-preview-container { display: none; position: absolute; bottom: 80px; left: 20px; background: var(--bg-panel); padding: 5px; border-radius: 8px; border: 1px solid var(--accent-blue); z-index: 10; }
         #image-preview { height: 50px; border-radius: 4px; }
-        #clear-image-btn { background: var(--accent-red); color: white; border: none; border-radius: 50%; width: 20px; height: 20px; position: absolute; top: -10px; right: -10px; cursor: pointer; font-size: 10px; padding: 0; width: 20px; height: 20px; display: flex; align-items: center; justify-content: center;}
+        #clear-image-btn { background: var(--accent-red); color: white; border: none; border-radius: 50%; width: 20px; height: 20px; position: absolute; top: -10px; right: -10px; cursor: pointer; font-size: 10px; padding: 0; display: flex; align-items: center; justify-content: center;}
         .msg-ai b, .msg-ai strong { color: var(--accent-gold); font-weight: 700; }
         @media (max-width: 1024px) {
             body { height: 100dvh; overflow: hidden; } 
@@ -654,6 +653,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         let aiState = { signal: 'WAIT', status: 'SCANNING' };
         let currentView = '<?php echo $view; ?>';
         let currentPage = '<?php echo $page; ?>';
+        let ws = null; 
+        let isTabActive = true;
+
+        // AUTO REFRESH LOGIC WHEN RETURNING TO SAFARI TAB
+        document.addEventListener('visibilitychange', function() {
+            if (document.visibilityState === 'visible') {
+                isTabActive = true;
+                if (currentView === 'terminal' && currentPage !== 'ai_chat') {
+                    console.log("Tab active again. Syncing data...");
+                    loadInitialData(); // Refresh chart data & websocket
+                    setTimeout(runQuantAI, 1000); // Refresh AI signal
+                }
+            } else {
+                isTabActive = false;
+            }
+        });
 
         if (currentView === 'terminal' && currentPage !== 'ai_chat') {
             const canvas = document.getElementById('priceChart');
@@ -732,9 +747,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             }
 
             function connectWebSocket() {
-                const ws = new WebSocket('wss://stream.bybit.com/v5/public/spot');
-                ws.onopen = () => { ws.send(JSON.stringify({ "op": "subscribe", "args": ["publicTrade.BTCUSDT"] })); };
+                if (ws) {
+                    ws.close(); // Close old connection if exists
+                }
+                ws = new WebSocket('wss://stream.bybit.com/v5/public/spot');
+                ws.onopen = () => { 
+                    console.log("WebSocket Connected.");
+                    ws.send(JSON.stringify({ "op": "subscribe", "args": ["publicTrade.BTCUSDT"] })); 
+                };
                 ws.onmessage = (event) => {
+                    if (!isTabActive) return; // Ignore messages if tab is asleep
                     const data = JSON.parse(event.data);
                     if (data.topic === 'publicTrade.BTCUSDT') {
                         const price = parseFloat(data.data[0].p);
@@ -747,6 +769,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                             drawChart();
                             updateBinaryPnL(price);
                         }
+                    }
+                };
+                ws.onclose = () => {
+                    console.log("WebSocket Disconnected. Reconnecting in 3s...");
+                    if (isTabActive) {
+                        setTimeout(connectWebSocket, 3000); // Auto reconnect if tab is still open
                     }
                 };
             }
@@ -763,6 +791,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             }
 
             async function runQuantAI() {
+                if (!isTabActive) return; // Don't waste API calls if tab is hidden
                 try {
                     const response = await fetch('?action=analyze');
                     const data = await response.json();
@@ -782,43 +811,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 } catch (e) { console.error("AI Error:", e); }
             }
 
-            // EXACT PnL MATH FOR UI
             window.updateBinaryPnL = function(price) {
-    if (!openBinary || !document.getElementById('binary-pnl')) return;
-    const pnlEl = document.getElementById('binary-pnl');
-    
-    // Determine if the trade is currently winning or losing
-    let isWinning = (openBinary.direction === 'CALL' && price > openBinary.entry_price) || 
-                    (openBinary.direction === 'PUT' && price < openBinary.entry_price);
-    
-    // Calculate the percentage price difference from entry
-    let priceDiffPercent = ((price - openBinary.entry_price) / openBinary.entry_price) * 100;
-    
-    // If it's a PUT (short), the price difference is inverted
-    if (openBinary.direction === 'PUT') {
-        priceDiffPercent = -priceDiffPercent;
-    }
-
-    // Calculate dynamic profit/loss
-    // Base payout is 90% if winning, -100% if losing.
-    let profit = 0;
-    
-    if (isWinning) {
-        // Scale the profit based on the % move (e.g., if price moves up 0.1%, profit scales up)
-        // We use a multiplier here to make it move faster. Feel free to adjust the '100' multiplier.
-        profit = (openBinary.stake * 0.9) + (openBinary.stake * (Math.abs(priceDiffPercent) * 100)); 
-        pnlEl.innerText = `Cash Out: +$${profit.toFixed(2)}`;
-        pnlEl.className = 'live-pnl text-green';
-    } else {
-        // If losing, show the dynamic loss scaling down
-        profit = (openBinary.stake * -1) + (openBinary.stake * (Math.abs(priceDiffPercent) * 100));
-        // Cap the maximum loss at the stake amount (you can't lose more than you put in)
-        if (profit < (openBinary.stake * -1)) profit = openBinary.stake * -1;
-        
-        pnlEl.innerText = `Cash Out: -$${Math.abs(profit).toFixed(2)}`;
-        pnlEl.className = 'live-pnl text-red';
-    }
-}
+                if (!openBinary || !document.getElementById('binary-pnl')) return;
+                const pnlEl = document.getElementById('binary-pnl');
+                let isWinning = (openBinary.direction === 'CALL' && price > openBinary.entry_price) || (openBinary.direction === 'PUT' && price < openBinary.entry_price);
+                let priceDiffPercent = ((price - openBinary.entry_price) / openBinary.entry_price) * 100;
+                if (openBinary.direction === 'PUT') { priceDiffPercent = -priceDiffPercent; }
+                let profit = 0;
+                if (isWinning) {
+                    profit = (openBinary.stake * 0.9) + (openBinary.stake * (Math.abs(priceDiffPercent) * 100)); 
+                    pnlEl.innerText = `Cash Out: +$${profit.toFixed(2)}`;
+                    pnlEl.className = 'live-pnl text-green';
+                } else {
+                    profit = (openBinary.stake * -1) + (openBinary.stake * (Math.abs(priceDiffPercent) * 100));
+                    if (profit < (openBinary.stake * -1)) profit = openBinary.stake * -1;
+                    pnlEl.innerText = `Cash Out: -$${Math.abs(profit).toFixed(2)}`;
+                    pnlEl.className = 'live-pnl text-red';
+                }
+            }
 
             window.executeBinary = function(action) {
                 const duration = document.getElementById('binary-duration').value;
@@ -835,12 +845,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 const pnlText = document.getElementById('binary-pnl').innerText;
                 const match = pnlText.match(/([+-])\$([0-9.]+)/);
                 if (!match) return alert("Calculating...");
-                
                 const sign = match[1];
                 const value = parseFloat(match[2]);
                 const profit = sign === '+' ? value : -value;
                 const locked_payout = openBinary.stake + profit;
-
                 const formData = new FormData();
                 formData.append('action', 'cash_out_binary');
                 formData.append('current_price', currentPrice);
