@@ -15,12 +15,13 @@ if (file_exists($envFile)) {
 session_start();
 
 if (!isset($_SESSION['usd_balance'])) {
-    $_SESSION['usd_balance'] = 2363750.00; 
+    $_SESSION['usd_balance'] = 6463750.00; // Your current massive balance!
     $_SESSION['btc_balance'] = 0.00000000;
     $_SESSION['open_trade'] = null;
     $_SESSION['open_binary'] = null;
     $_SESSION['trade_journal'] = [];
     $_SESSION['chat_history'] = [];
+    $_SESSION['price_alerts'] = [];
 }
 
 $view = $_GET['view'] ?? 'terminal';
@@ -122,15 +123,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     $imageData = $_POST['image_data'] ?? ''; 
     $apiKey = $_ENV['GROQ_API_KEY'] ?? '';
     if (empty($apiKey)) { echo json_encode(["reply" => "Mr. Felix, please add your Groq API key."]); exit; }
+    
     $userContent = [];
     if (!empty($userMessage)) { $userContent[] = ["type" => "text", "text" => $userMessage]; } else if (empty($imageData)) { $userContent[] = ["type" => "text", "text" => "Analyze this chart."]; }
     if (!empty($imageData)) { $userContent[] = ["type" => "image_url", "image_url" => ["url" => $imageData]]; }
+    
     $_SESSION['chat_history'][] = ["role" => "user", "content" => $userMessage ?: "[Image Uploaded]"];
-    $systemPrompt = "You are Professor Felix, an expert crypto trading tutor and senior software engineer. Address the user as Mr. Felix. Keep answers concise. IMPORTANT: Do not use markdown bold (**) or markdown headers (#) in your responses. Use plain text with line breaks only. The user is currently looking at the {$currentTf} chart timeframe. You are running inside the FFB Quant Terminal, which he built with your help.";
+    $systemPrompt = "You are Professor Felix, an expert crypto trading tutor and senior software engineer. Address the user as Mr. Felix. Keep answers concise. IMPORTANT: Do not use markdown bold (**) or markdown headers (#) in your responses. Use plain text with line breaks only. The user is currently looking at the {$currentTf} chart timeframe.";
+    
     $model = !empty($imageData) ? "qwen/qwen3.8-27b" : "openai/gpt-oss-20b";
     $messages = [["role" => "system", "content" => $systemPrompt]];
     foreach (array_slice($_SESSION['chat_history'], -5) as $hist) { if($hist['content'] !== "[Image Uploaded]") $messages[] = $hist; }
     $messages[] = ["role" => "user", "content" => $userContent];
+    
     $data = [ "model" => $model, "messages" => $messages, "temperature" => 0.7, "max_tokens" => 900 ];
     $ch = curl_init("https://api.groq.com/openai/v1/chat/completions");
     curl_setopt($ch, CURLOPT_RETURNTRANSFER, true); curl_setopt($ch, CURLOPT_POST, true); curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($data));
@@ -146,14 +151,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 }
 
 // ==========================================
-// 5. TRADING LOGIC (WITH BYBIT & EXACT CASHOUT)
+// 5. TRADING LOGIC (WITH BYBIT TIME SYNC)
 // ==========================================
 function executeBybitLiveTrade($side, $qty, $price) {
     $apiKey = $_ENV['BYBIT_API_KEY'] ?? '';
     $apiSecret = $_ENV['BYBIT_SECRET_KEY'] ?? '';
     if (empty($apiKey) || empty($apiSecret)) { return ["success" => true, "message" => "SIMULATED LIVE"]; }
+
+    // FETCH BYBIT SERVER TIME TO PREVENT TIMESTAMP ERRORS
+    $timeCh = curl_init("https://api.bybit.com/v5/market/time");
+    curl_setopt($timeCh, CURLOPT_RETURNTRANSFER, true);
+    $timeResponse = curl_exec($timeCh);
+    curl_close($timeCh);
+    $timeResult = json_decode($timeResponse, true);
+    $timestamp = isset($timeResult['time']) ? $timeResult['time'] : round(microtime(true) * 1000);
     
-    $timestamp = round(microtime(true) * 1000);
     $recvWindow = "5000";
     $endpoint = "https://api.bybit.com/v5/order/create";
     $qtyString = number_format((float)$qty, 6, '.', '');
@@ -167,6 +179,7 @@ function executeBybitLiveTrade($side, $qty, $price) {
     curl_setopt($ch, CURLOPT_HTTPHEADER, ['X-BAPI-API-KEY: ' . $apiKey, 'X-BAPI-SIGN: ' . $signature, 'X-BAPI-TIMESTAMP: ' . $timestamp, 'X-BAPI-RECV-WINDOW: ' . $recvWindow, 'Content-Type: application/json']);
     $response = curl_exec($ch); curl_close($ch);
     $result = json_decode($response, true);
+    
     if (isset($result['retCode']) && $result['retCode'] === 0) return ["success" => true, "message" => "LIVE EXECUTED!"];
     return ["success" => false, "message" => "Bybit Error: " . ($result['retMsg'] ?? 'Unknown')];
 }
@@ -204,7 +217,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             $duration = intval($_POST['duration']);
             $direction = ($action === 'binary_call') ? 'CALL' : 'PUT';
             
-            // Also send a real Bybit order if keys exist (optional for binary)
+            // Send Bybit order for the binary option stake
             executeBybitLiveTrade($direction === 'CALL' ? 'Buy' : 'Sell', $stake / $current_price, $current_price);
 
             $_SESSION['usd_balance'] -= $stake;
@@ -236,6 +249,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             $_SESSION['trade_journal'][] = ['type' => 'BINARY EXPIRY', 'price' => $current_price, 'amount' => $bet['stake'], 'pnl' => $profit, 'time' => date('H:i:s')];
             $message = $isWin ? "WIN! +$" . number_format($profit, 2) : "LOSS. -$" . number_format($bet['stake'], 2);
             $messageType = $isWin ? "success" : "error";
+        }
+    }
+    elseif ($action === 'set_alert') {
+        $target = floatval($_POST['target'] ?? 0);
+        $condition = $_POST['condition'] ?? 'above';
+        if ($target > 0) {
+            $_SESSION['price_alerts'][] = ['target' => $target, 'condition' => $condition];
+            $message = "Alert set for $condition $" . number_format($target, 2); $messageType = "success";
         }
     }
 
@@ -785,7 +806,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             }
 
             window.cashOutBinary = function() {
-                // Get the exact text currently on the screen (e.g. "+$500.00" or "-$200.00")
                 const pnlText = document.getElementById('binary-pnl').innerText;
                 const match = pnlText.match(/([+-])\$([0-9.]+)/);
                 if (!match) return alert("Calculating...");
@@ -793,14 +813,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 const sign = match[1];
                 const value = parseFloat(match[2]);
                 const profit = sign === '+' ? value : -value;
-                
-                // Total payout = stake + profit
                 const locked_payout = openBinary.stake + profit;
 
                 const formData = new FormData();
                 formData.append('action', 'cash_out_binary');
                 formData.append('current_price', currentPrice);
-                formData.append('locked_payout', locked_payout); // Send exact amount
+                formData.append('locked_payout', locked_payout);
                 formData.append('ajax', '1');
                 fetch('index.php', { method: 'POST', body: formData })
                 .then(res => res.json()).then(data => { alert(data.message); window.location.reload(); });
