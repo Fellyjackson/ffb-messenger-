@@ -95,7 +95,15 @@ $isDemo = $_SESSION['is_demo'];
 // ==========================================
 function getBybitBalance($isDemo) {
     if ($isDemo) {
-        return ['usd' => 10000.00, 'btc' => 0.00000000]; // Fake $10k Demo
+        // Only give $10k if the demo balance hasn't been set yet
+        if (!isset($_SESSION['demo_balance_set'])) {
+            $_SESSION['demo_balance_set'] = true;
+            return ['usd' => 10000.00, 'btc' => 0.00000000];
+        }
+        // Otherwise, return the CURRENT demo balance (so it remembers your trades)
+        return ['usd' => $_SESSION['usd_balance'], 'btc' => $_SESSION['btc_balance']];
+    }
+    // ... rest of the live code
     }
 
     $apiKey = $_ENV['BYBIT_API_KEY'] ?? '';
