@@ -27,6 +27,17 @@ if (isset($_GET['reset'])) {
     exit;
 }
 
+// === FIXED: LIVE/DEMO TOGGLE ===
+if (isset($_GET['toggle_mode'])) {
+    $_SESSION['is_demo'] = !($_SESSION['is_demo'] ?? true);
+    $_SESSION['last_balance_fetch'] = 0; 
+    // Wipe balances instantly so Demo money doesn't bleed into Live
+    $_SESSION['usd_balance'] = 0.00; 
+    $_SESSION['btc_balance'] = 0.00000000;
+    header("Location: index.php");
+    exit;
+}
+
 // ==========================================
 // 2. DATABASE SETUP (SQLite)
 // ==========================================
@@ -42,19 +53,76 @@ $db->exec("CREATE TABLE IF NOT EXISTS trades (
 )");
 
 if (!isset($_SESSION['usd_balance'])) {
-    $_SESSION['usd_balance'] = 2363750.00; 
+    $_SESSION['usd_balance'] = 10000.00; 
     $_SESSION['btc_balance'] = 0.00000000;
     $_SESSION['open_trade'] = null;
-    $_SESSION['active_binaries'] = []; // FIXED: Now an array for multiple trades
+    $_SESSION['active_binaries'] = []; 
     $_SESSION['chat_history'] = [];
     $_SESSION['trade_journal'] = [];
+    $_SESSION['last_balance_fetch'] = 0;
+    $_SESSION['is_demo'] = true; // Default to demo for safety
 }
 
 $view = $_GET['view'] ?? 'terminal';
 $page = $_GET['page'] ?? '';
+$isDemo = $_SESSION['is_demo'];
 
 // ==========================================
-// 3. ADVANCED FFB QUANT ENGINE
+// 3. BYBIT BALANCE FETCHER
+// ==========================================
+function getBybitBalance($isDemo) {
+    if ($isDemo) {
+        return ['usd' => $_SESSION['usd_balance'], 'btc' => $_SESSION['btc_balance']];
+    }
+
+    $apiKey = $_ENV['BYBIT_API_KEY'] ?? '';
+    $apiSecret = $_ENV['BYBIT_SECRET_KEY'] ?? '';
+    if (empty($apiKey) || empty($apiSecret)) return null;
+
+    $timeCh = curl_init("https://api.bybit.com/v5/market/time");
+    curl_setopt($timeCh, CURLOPT_RETURNTRANSFER, true); $timeResponse = curl_exec($timeCh); curl_close($timeCh);
+    $timeResult = json_decode($timeResponse, true);
+    $timestamp = isset($timeResult['time']) ? $timeResult['time'] : round(microtime(true) * 1000);
+    
+    $recvWindow = "20000"; 
+    $queryString = "accountType=UNIFIED";
+    $signatureStr = $timestamp . $apiKey . $recvWindow . $queryString;
+    $signature = hash_hmac('sha256', $signatureStr, $apiSecret);
+
+    $endpoint = "https://api.bybit.com/v5/account/wallet-balance?" . $queryString;
+    $ch = curl_init($endpoint);
+    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true); 
+    curl_setopt($ch, CURLOPT_HTTPHEADER, [
+        'X-BAPI-API-KEY: ' . $apiKey, 'X-BAPI-SIGN: ' . $signature,
+        'X-BAPI-TIMESTAMP: ' . $timestamp, 'X-BAPI-RECV-WINDOW: ' . $recvWindow,
+        'X-BAPI-SIGN-TYPE: 2', 'Content-Type: application/json'
+    ]);
+    $response = curl_exec($ch); curl_close($ch);
+    $result = json_decode($response, true);
+
+    if (isset($result['retCode']) && $result['retCode'] === 0) {
+        $usd = 0.00; $btc = 0.00000000;
+        $coins = $result['result']['list'][0]['coin'] ?? [];
+        foreach ($coins as $coin) {
+            if ($coin['coin'] === 'USDT') { $usd = floatval($coin['walletBalance']); }
+            if ($coin['coin'] === 'BTC') { $btc = floatval($coin['walletBalance']); }
+        }
+        return ['usd' => $usd, 'btc' => $btc];
+    }
+    return null;
+}
+
+if (time() - $_SESSION['last_balance_fetch'] > 15) {
+    $liveBal = getBybitBalance($isDemo);
+    if ($liveBal !== null) {
+        $_SESSION['usd_balance'] = $liveBal['usd'];
+        $_SESSION['btc_balance'] = $liveBal['btc'];
+    }
+    $_SESSION['last_balance_fetch'] = time();
+}
+
+// ==========================================
+// 4. ADVANCED FFB QUANT ENGINE
 // ==========================================
 class FFB_Quant_Engine {
     private function getKlines($interval, $limit = 100) {
@@ -86,7 +154,6 @@ class FFB_Quant_Engine {
         return ['trend' => $isUptrend ? 'BULLISH' : ($isDowntrend ? 'BEARISH' : 'RANGING'), 'recent_high' => end($recentHighs), 'recent_low' => end($recentLows)];
     }
     public function analyze() {
-        // FIXED: Fetch 5m and 15m to confirm the big picture
         $tf1m = $this->getKlines('1m', 50); $tf5m = $this->getKlines('5m', 50); $tf15m = $this->getKlines('15m', 50);
         if (!$tf1m || !$tf5m || !$tf15m) return ['error' => 'API Limit Reached'];
         
@@ -110,7 +177,6 @@ class FFB_Quant_Engine {
         $signal = "WAIT"; $status = "SCANNING"; $confidence = 50; $reason = "Analyzing market conditions..."; 
         $sl = 0; $tp1 = 0; $tp2 = 0; $rr = 0;
 
-        // ADVANCED CONFIRMATION LOGIC
         if ($trend1m === 'BULL' && $trend5m === 'BULL' && $trend15m === 'BULL' && $ms['trend'] === 'BULLISH') {
             $signal = "BUY"; 
             if ($rsi > 70) {
@@ -132,7 +198,6 @@ class FFB_Quant_Engine {
                 if ($volumeSpike && $rr >= 2) { $status = "CONFIRMED"; } else { $status = "SETUP"; }
             }
         } else {
-            // False Breakout Protection
             $signal = "WAIT"; $reason = "Conflicting timeframes or choppy market. False breakout protection active."; $confidence = 30;
         }
         
@@ -141,7 +206,7 @@ class FFB_Quant_Engine {
 }
 
 // ==========================================
-// 4. API ENDPOINTS
+// 5. API ENDPOINTS
 // ==========================================
 if (isset($_GET['action']) && $_GET['action'] === 'get_history') {
     $interval = $_GET['interval'] ?? '1m';
@@ -154,27 +219,89 @@ if (isset($_GET['action']) && $_GET['action'] === 'analyze') {
 }
 
 // ==========================================
-// 5. TRADING LOGIC (MULTIPLE BINARIES)
+// 6. TRADING LOGIC (MULTIPLE BINARIES)
 // ==========================================
+function executeBybitLiveTrade($side, $qty, $price, $isDemo) {
+    if ($isDemo) { return ["success" => true, "message" => "DEMO EXECUTED!"]; }
+
+    $apiKey = $_ENV['BYBIT_API_KEY'] ?? '';
+    $apiSecret = $_ENV['BYBIT_SECRET_KEY'] ?? '';
+    if (empty($apiKey) || empty($apiSecret)) return ["success" => false, "message" => "Missing API Keys"];
+
+    $timeCh = curl_init("https://api.bybit.com/v5/market/time");
+    curl_setopt($timeCh, CURLOPT_RETURNTRANSFER, true); $timeResponse = curl_exec($timeCh); curl_close($timeCh);
+    $timeResult = json_decode($timeResponse, true);
+    $timestamp = isset($timeResult['time']) ? $timeResult['time'] : round(microtime(true) * 1000);
+    
+    $recvWindow = "20000"; $endpoint = "https://api.bybit.com/v5/order/create";
+    $qtyString = number_format((float)$qty, 6, '.', '');
+    $params = ["category" => "spot", "symbol" => "BTCUSDT", "side" => strtoupper($side), "orderType" => "Market", "qty" => $qtyString];
+    $paramStr = json_encode($params);
+    $signatureStr = $timestamp . $apiKey . $recvWindow . $paramStr;
+    $signature = hash_hmac('sha256', $signatureStr, $apiSecret);
+    
+    $ch = curl_init($endpoint);
+    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true); curl_setopt($ch, CURLOPT_POST, true); curl_setopt($ch, CURLOPT_POSTFIELDS, $paramStr);
+    curl_setopt($ch, CURLOPT_HTTPHEADER, [
+        'X-BAPI-API-KEY: ' . $apiKey, 
+        'X-BAPI-SIGN: ' . $signature, 
+        'X-BAPI-TIMESTAMP: ' . $timestamp, 
+        'X-BAPI-RECV-WINDOW: ' . $recvWindow, 
+        'X-BAPI-SIGN-TYPE: 2', 
+        'Content-Type: application/json'
+    ]);
+    $response = curl_exec($ch); curl_close($ch); $result = json_decode($response, true);
+    
+    if (isset($result['retCode']) && $result['retCode'] === 0) return ["success" => true, "message" => "LIVE EXECUTED! ID: " . $result['result']['orderId']];
+    return ["success" => false, "message" => "Bybit Error: " . ($result['retMsg'] ?? 'Unknown')];
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] !== 'chat') {
     $action = $_POST['action'];
     $current_price = floatval($_POST['current_price'] ?? 60000);
 
-    if ($action === 'binary_call' || $action === 'binary_put') {
+    if ($action === 'buy' || $action === 'sell') {
+        $trade_amount = floatval($_POST['amount'] ?? 100); 
+        if ($action === 'buy' && $_SESSION['open_trade'] === null && $_SESSION['usd_balance'] >= $trade_amount) {
+            $btc_bought = round($trade_amount / $current_price, 6); 
+            $tradeResult = executeBybitLiveTrade("Buy", $btc_bought, $current_price, $isDemo);
+            if ($tradeResult['success']) {
+                $stmt = $db->prepare("INSERT INTO trades (type, entry_price, amount_btc, status, created_at) VALUES ('BUY', ?, ?, 'OPEN', ?)");
+                $stmt->execute([$current_price, $btc_bought, date('Y-m-d H:i:s')]);
+                $db_id = $db->lastInsertId();
+                $_SESSION['usd_balance'] -= $trade_amount; $_SESSION['btc_balance'] += $btc_bought;
+                $_SESSION['open_trade'] = ['entry_price' => $current_price, 'amount_btc' => $btc_bought, 'db_id' => $db_id];
+                $message = $tradeResult['message']; $messageType = "success";
+            } else { $message = $tradeResult['message']; $messageType = "error"; }
+        } elseif ($action === 'sell' && $_SESSION['open_trade'] !== null) {
+            $btc_to_sell = round($_SESSION['btc_balance'], 6);
+            $tradeResult = executeBybitLiveTrade("Sell", $btc_to_sell, $current_price, $isDemo);
+            if ($tradeResult['success']) {
+                $usd_earned = $btc_to_sell * $current_price;
+                $profit = $usd_earned - ($_SESSION['open_trade']['amount_btc'] * $_SESSION['open_trade']['entry_price']);
+                if (isset($_SESSION['open_trade']['db_id'])) {
+                    $stmt = $db->prepare("UPDATE trades SET status = 'CLOSED', pnl = ?, closed_at = ? WHERE id = ?");
+                    $stmt->execute([$profit, date('Y-m-d H:i:s'), $_SESSION['open_trade']['db_id']]);
+                }
+                $_SESSION['usd_balance'] += $usd_earned; $_SESSION['btc_balance'] = 0; $_SESSION['open_trade'] = null;
+                $message = $tradeResult['message'] . " PnL: $" . number_format($profit, 2); $messageType = "success";
+            } else { $message = $tradeResult['message']; $messageType = "error"; }
+        } else { $message = "Insufficient funds or trade already open."; $messageType = "error"; }
+    }
+    elseif ($action === 'binary_call' || $action === 'binary_put') {
         $stake = floatval($_POST['stake'] ?? 10);
         if ($_SESSION['usd_balance'] >= $stake && $stake > 0) {
             $duration = intval($_POST['duration']); 
             $direction = ($action === 'binary_call') ? 'CALL' : 'PUT';
+            executeBybitLiveTrade($direction === 'CALL' ? 'Buy' : 'Sell', $stake / $current_price, $current_price, $isDemo);
             
             $tradeId = uniqid();
-            // FIXED: Push to array instead of overwriting
             $_SESSION['active_binaries'][$tradeId] = [
                 'id' => $tradeId,
                 'direction' => $direction, 
                 'entry_price' => $current_price, 
                 'stake' => $stake, 
-                'expiry' => time() + $duration,
-                'duration' => $duration
+                'expiry' => time() + $duration
             ];
             
             $_SESSION['usd_balance'] -= $stake;
@@ -189,9 +316,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             $profit = $locked_payout - $bet['stake'];
             
             $_SESSION['usd_balance'] += $locked_payout; 
-            unset($_SESSION['active_binaries'][$tradeId]); // Remove just this trade
+            unset($_SESSION['active_binaries'][$tradeId]);
             
-            $_SESSION['trade_journal'][] = ['type' => 'BINARY ' . $bet['direction'], 'price' => $current_price, 'amount' => $bet['stake'], 'pnl' => $profit, 'time' => date('H:i:s')];
             $message = "Cashed Out! Added $" . number_format($locked_payout, 2) . " to balance."; $messageType = "success";
         } else { $message = "Trade not found."; $messageType = "error"; }
     }
@@ -206,7 +332,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             $profit = $payout - $bet['stake'];
             unset($_SESSION['active_binaries'][$tradeId]);
             
-            $_SESSION['trade_journal'][] = ['type' => 'BINARY EXPIRY', 'price' => $current_price, 'amount' => $bet['stake'], 'pnl' => $profit, 'time' => date('H:i:s')];
             $message = $isWin ? "WIN! +$" . number_format($profit, 2) : "LOSS. -$" . number_format($bet['stake'], 2);
             $messageType = $isWin ? "success" : "error";
         }
@@ -329,7 +454,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             .chart-panel { order: 0; min-height: 320px; height: 320px; flex: none; }
             .binary-panel { order: 1; }
             .ai-panel { order: 2; }
-            .spot-panel { order: 3; }
+            .spot-panel { order: 4; }
             .chat-page-wrapper { padding: 10px; padding-top: 40px; padding-bottom: 70px; }
             .chat-container { border-radius: 16px; }
             .binary-controls { grid-template-columns: 1fr; }
@@ -491,7 +616,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                             <span style="font-size: 11px; background: var(--accent-gold); color: #000; padding: 2px 8px; border-radius: 4px; font-weight: bold;">90% Payout</span>
                         </div>
                         
-                        <!-- FIXED: MULTIPLE ACTIVE BINARIES -->
                         <div id="active-binaries-container">
                             <?php if (!empty($_SESSION['active_binaries'])): ?>
                                 <?php foreach ($_SESSION['active_binaries'] as $id => $bin): ?>
@@ -562,6 +686,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                             </div>
                             <div class="wallet-item"><span class="wallet-label">BTC Balance</span><div class="wallet-value" id="btc-balance"><?php echo number_format($_SESSION['btc_balance'], 6); ?></div></div>
                         </div>
+
+                        <a href="?toggle_mode=1" class="btn" style="background: <?php echo $isDemo ? 'var(--accent-gold)' : 'var(--bg-hover)'; ?>; color: <?php echo $isDemo ? '#000' : 'var(--text-main)'; ?>; border: 1px solid <?php echo $isDemo ? 'var(--accent-gold)' : 'var(--border-color)'; ?>; margin-bottom: 15px; text-decoration: none;">
+                            <i class="fas <?php echo $isDemo ? 'fa-flask' : 'fa-bolt'; ?>"></i> 
+                            Switch to <?php echo $isDemo ? 'LIVE' : 'DEMO'; ?> Account
+                        </a>
 
                         <div style="background: rgba(255,255,255,0.02); border: 1px solid var(--border-color); padding: 12px; border-radius: 8px; margin-bottom: 15px;">
                             <div style="display: flex; justify-content: space-between; margin-bottom: 5px;">
@@ -640,7 +769,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 } catch (e) { console.error("Data Error:", e); }
             }
 
-            // THROTTLED DRAW CHART
             function drawChart() {
                 if (drawTimeout) return;
                 drawTimeout = setTimeout(() => {
@@ -682,7 +810,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                         ctx.fillRect(x - candleWidth/2, height - volHeight, candleWidth, volHeight);
                     });
 
-                    // FIXED: DRAW MULTIPLE ENTRY LINES
                     activeBinaries.forEach(bin => {
                         const entryY = padding + ((maxPrice - bin.entry_price) / priceRange) * (chartHeight - padding*2);
                         if (entryY > padding && entryY < chartHeight - padding) {
@@ -703,7 +830,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 
                     const currentY = padding + ((maxPrice - currentPrice) / priceRange) * (chartHeight - padding*2);
                     ctx.beginPath(); ctx.setLineDash([5, 5]); ctx.strokeStyle = '#f3ba2f'; ctx.moveTo(0, currentY); ctx.lineTo(width, currentY); ctx.stroke(); ctx.setLineDash([]); 
-                }, 250); // ONLY DRAW 4 TIMES A SECOND
+                }, 250); 
             }
 
             function connectWebSocket() {
@@ -761,7 +888,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 } catch (e) { console.error("AI Error:", e); }
             }
 
-            // FIXED: MULTI-TRADE PNL
             window.updateBinaryPnL = function(price) {
                 if (activeBinaries.length === 0) return;
                 activeBinaries.forEach(bin => {
@@ -805,7 +931,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 const value = parseFloat(match[2]);
                 const profit = sign === '+' ? value : -value;
                 
-                // Find the specific trade to get its stake
                 const trade = activeBinaries.find(b => b.id === tradeId);
                 const locked_payout = trade.stake + profit;
 
@@ -819,7 +944,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 .then(res => res.json()).then(data => { alert(data.message); window.location.reload(); });
             }
 
-            // FIXED: MULTI-TIMERS
             function startBinaryTimers() {
                 if (activeBinaries.length === 0) return;
                 setInterval(() => {
@@ -880,7 +1004,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             resizeCanvas(); loadInitialData(); setInterval(runQuantAI, 5000); setTimeout(runQuantAI, 1000);
         }
 
-        // CHAT LOGIC (Vision AI)
         let selectedImageBase64 = "";
         window.handleImageUpload = function(event) {
             const file = event.target.files[0]; if (!file) return;
