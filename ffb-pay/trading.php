@@ -7,6 +7,7 @@ if (file_exists($envFile)) {
     $lines = file($envFile, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
     foreach ($lines as $line) {
         if (strpos(trim($line), '#') === 0) continue;
+        if (strpos($line, '=') === false) continue;
         list($name, $value) = explode('=', $line, 2);
         $_ENV[trim($name)] = trim($value);
     }
@@ -14,21 +15,126 @@ if (file_exists($envFile)) {
 
 session_start();
 
+// === FORCE RESET ===
+if (isset($_GET['reset'])) {
+    session_destroy();
+    header("Location: index.php");
+    exit;
+}
+
+// === MODE SWITCHER LOGIC ===
+if (isset($_GET['toggle_mode'])) {
+    $_SESSION['is_demo'] = !($_SESSION['is_demo'] ?? true);
+    $_SESSION['last_balance_fetch'] = 0; // Force immediate balance refresh
+    header("Location: index.php");
+    exit;
+}
+
+// ==========================================
+// 2. DATABASE SETUP (SQLite)
+// ==========================================
+$dbFile = __DIR__ . '/ffb_terminal.db';
+$db = new PDO('sqlite:' . $dbFile);
+$db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+
+$db->exec("CREATE TABLE IF NOT EXISTS trades (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    type TEXT,
+    entry_price REAL,
+    amount_btc REAL,
+    status TEXT DEFAULT 'OPEN',
+    pnl REAL DEFAULT 0,
+    created_at TEXT,
+    closed_at TEXT
+)");
+
 if (!isset($_SESSION['usd_balance'])) {
-    $_SESSION['usd_balance'] = 6463750.00; // Your current massive balance!
+    $_SESSION['usd_balance'] = 0.00; 
     $_SESSION['btc_balance'] = 0.00000000;
     $_SESSION['open_trade'] = null;
     $_SESSION['open_binary'] = null;
-    $_SESSION['trade_journal'] = [];
     $_SESSION['chat_history'] = [];
-    $_SESSION['price_alerts'] = [];
+    $_SESSION['last_balance_fetch'] = 0;
+    $_SESSION['is_demo'] = true; // Default to demo for safety
+}
+
+// Restore open trade from DB
+if ($_SESSION['open_trade'] === null) {
+    $stmt = $db->query("SELECT * FROM trades WHERE status = 'OPEN' ORDER BY id DESC LIMIT 1");
+    $openDbTrade = $stmt->fetch(PDO::FETCH_ASSOC);
+    if ($openDbTrade) {
+        $_SESSION['open_trade'] = [
+            'entry_price' => (float)$openDbTrade['entry_price'],
+            'amount_btc' => (float)$openDbTrade['amount_btc'],
+            'db_id' => $openDbTrade['id']
+        ];
+    }
 }
 
 $view = $_GET['view'] ?? 'terminal';
 $page = $_GET['page'] ?? '';
+$isDemo = $_SESSION['is_demo'];
 
 // ==========================================
-// 2. FFB QUANT ENGINE
+// 3. BYBIT BALANCE FETCHER (SIMULATED / LIVE)
+// ==========================================
+function getBybitBalance($isDemo) {
+    if ($isDemo) {
+        return ['usd' => 10000.00, 'btc' => 0.00000000]; // Fake $10k Demo
+    }
+
+    $apiKey = $_ENV['BYBIT_API_KEY'] ?? '';
+    $apiSecret = $_ENV['BYBIT_SECRET_KEY'] ?? '';
+    if (empty($apiKey) || empty($apiSecret)) return null;
+
+    $baseUrl = "https://api.bybit.com";
+    $timeCh = curl_init($baseUrl . "/v5/market/time");
+    curl_setopt($timeCh, CURLOPT_RETURNTRANSFER, true);
+    $timeResponse = curl_exec($timeCh);
+    curl_close($timeCh);
+    $timeResult = json_decode($timeResponse, true);
+    $timestamp = isset($timeResult['time']) ? $timeResult['time'] : round(microtime(true) * 1000);
+    
+    $recvWindow = "5000";
+    $endpoint = $baseUrl . "/v5/account/wallet-balance?accountType=UNIFIED";
+    $signatureStr = $timestamp . $apiKey . $recvWindow;
+    $signature = hash_hmac('sha256', $signatureStr, $apiSecret);
+
+    $ch = curl_init($endpoint);
+    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+    curl_setopt($ch, CURLOPT_HTTPHEADER, [
+        'X-BAPI-API-KEY: ' . $apiKey, 'X-BAPI-SIGN: ' . $signature,
+        'X-BAPI-TIMESTAMP: ' . $timestamp, 'X-BAPI-RECV-WINDOW: ' . $recvWindow,
+        'Content-Type: application/json'
+    ]);
+    $response = curl_exec($ch);
+    curl_close($ch);
+    $result = json_decode($response, true);
+
+    $usd = 0.00; $btc = 0.00000000;
+    if (isset($result['retCode']) && $result['retCode'] === 0) {
+        $coins = $result['result']['list'][0]['coin'] ?? [];
+        foreach ($coins as $coin) {
+            if ($coin['coin'] === 'USDT') { $usd = floatval($coin['walletBalance']); }
+            if ($coin['coin'] === 'BTC') { $btc = floatval($coin['walletBalance']); }
+        }
+        return ['usd' => $usd, 'btc' => $btc];
+    }
+    return null;
+}
+
+// Fetch balance every 15 seconds
+if (time() - $_SESSION['last_balance_fetch'] > 15) {
+    $liveBal = getBybitBalance($isDemo);
+    if ($liveBal !== null) {
+        $_SESSION['usd_balance'] = $liveBal['usd'];
+        $_SESSION['btc_balance'] = $liveBal['btc'];
+        $_SESSION['last_balance_fetch'] = time();
+    }
+}
+
+// ==========================================
+// 4. FFB QUANT ENGINE
 // ==========================================
 class FFB_Quant_Engine {
     private function getKlines($interval, $limit = 100) {
@@ -40,8 +146,7 @@ class FFB_Quant_Engine {
         return json_decode($response, true);
     }
     private function calculateEMA($prices, $period) {
-        $k = 2 / ($period + 1);
-        $ema = $prices[0];
+        $k = 2 / ($period + 1); $ema = $prices[0];
         foreach ($prices as $price) { $ema = ($price - $ema) * $k + $ema; }
         return $ema;
     }
@@ -57,29 +162,22 @@ class FFB_Quant_Engine {
     private function detectMarketStructure($klines) {
         $highs = []; $lows = [];
         foreach ($klines as $k) { $highs[] = (float)$k[2]; $lows[] = (float)$k[3]; }
-        $recentHighs = array_slice($highs, -20);
-        $recentLows = array_slice($lows, -20);
+        $recentHighs = array_slice($highs, -20); $recentLows = array_slice($lows, -20);
         $isUptrend = $recentHighs[19] > $recentHighs[10] && $recentLows[19] > $recentLows[10];
         $isDowntrend = $recentHighs[19] < $recentHighs[10] && $recentLows[19] < $recentLows[10];
         return ['trend' => $isUptrend ? 'BULLISH' : ($isDowntrend ? 'BEARISH' : 'RANGING'), 'recent_high' => end($recentHighs), 'recent_low' => end($recentLows)];
     }
     public function analyze() {
-        $tf1m = $this->getKlines('1m', 50);
-        $tf5m = $this->getKlines('5m', 50);
+        $tf1m = $this->getKlines('1m', 50); $tf5m = $this->getKlines('5m', 50);
         if (!$tf1m || !$tf5m) return ['error' => 'API Limit Reached'];
-        $close1m = array_map(fn($k) => (float)$k[4], $tf1m);
-        $close5m = array_map(fn($k) => (float)$k[4], $tf5m);
+        $close1m = array_map(fn($k) => (float)$k[4], $tf1m); $close5m = array_map(fn($k) => (float)$k[4], $tf5m);
         $currentPrice = end($close1m);
-        $ema9_1m = $this->calculateEMA($close1m, 9);
-        $ema21_1m = $this->calculateEMA($close1m, 21);
-        $ema9_5m = $this->calculateEMA($close5m, 9);
-        $ema21_5m = $this->calculateEMA($close5m, 21);
-        $trend1m = $ema9_1m > $ema21_1m ? 'BULL' : 'BEAR';
-        $trend5m = $ema9_5m > $ema21_5m ? 'BULL' : 'BEAR';
+        $ema9_1m = $this->calculateEMA($close1m, 9); $ema21_1m = $this->calculateEMA($close1m, 21);
+        $ema9_5m = $this->calculateEMA($close5m, 9); $ema21_5m = $this->calculateEMA($close5m, 21);
+        $trend1m = $ema9_1m > $ema21_1m ? 'BULL' : 'BEAR'; $trend5m = $ema9_5m > $ema21_5m ? 'BULL' : 'BEAR';
         $rsi = $this->calculateRSI($close1m);
         $volumes = array_map(fn($k) => (float)$k[5], $tf1m);
-        $avgVolume = array_sum(array_slice($volumes, -20)) / 20;
-        $currentVolume = end($volumes);
+        $avgVolume = array_sum(array_slice($volumes, -20)) / 20; $currentVolume = end($volumes);
         $volumeSpike = $currentVolume > ($avgVolume * 1.5);
         $ms = $this->detectMarketStructure($tf1m);
         $signal = "WAIT"; $status = "SCANNING"; $confidence = 50; $reason = "Analyzing..."; $sl = 0; $tp1 = 0; $tp2 = 0; $rr = 0;
@@ -101,13 +199,12 @@ class FFB_Quant_Engine {
 }
 
 // ==========================================
-// 3. API ENDPOINTS
+// 5. API ENDPOINTS
 // ==========================================
 if (isset($_GET['action']) && $_GET['action'] === 'get_history') {
     $interval = $_GET['interval'] ?? '1m';
     $ch = curl_init("https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval={$interval}&limit=100");
-    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-    curl_setopt($ch, CURLOPT_USERAGENT, 'Mozilla/5.0');
+    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true); curl_setopt($ch, CURLOPT_USERAGENT, 'Mozilla/5.0');
     echo curl_exec($ch); curl_close($ch); exit;
 }
 if (isset($_GET['action']) && $_GET['action'] === 'analyze') {
@@ -115,7 +212,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'analyze') {
 }
 
 // ==========================================
-// 4. GROQ CHAT
+// 6. GROQ CHAT
 // ==========================================
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'chat') {
     $userMessage = trim($_POST['message']);
@@ -151,22 +248,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 }
 
 // ==========================================
-// 5. TRADING LOGIC
+// 7. TRADING LOGIC
 // ==========================================
-function executeBybitLiveTrade($side, $qty, $price) {
+function executeBybitLiveTrade($side, $qty, $price, $isDemo) {
+    if ($isDemo) { return ["success" => true, "message" => "DEMO EXECUTED!"]; }
+
     $apiKey = $_ENV['BYBIT_API_KEY'] ?? '';
     $apiSecret = $_ENV['BYBIT_SECRET_KEY'] ?? '';
-    if (empty($apiKey) || empty($apiSecret)) { return ["success" => true, "message" => "SIMULATED LIVE"]; }
+    if (empty($apiKey) || empty($apiSecret)) return ["success" => false, "message" => "Missing API Keys"];
 
     $timeCh = curl_init("https://api.bybit.com/v5/market/time");
-    curl_setopt($timeCh, CURLOPT_RETURNTRANSFER, true);
-    $timeResponse = curl_exec($timeCh);
-    curl_close($timeCh);
+    curl_setopt($timeCh, CURLOPT_RETURNTRANSFER, true); $timeResponse = curl_exec($timeCh); curl_close($timeCh);
     $timeResult = json_decode($timeResponse, true);
     $timestamp = isset($timeResult['time']) ? $timeResult['time'] : round(microtime(true) * 1000);
     
-    $recvWindow = "5000";
-    $endpoint = "https://api.bybit.com/v5/order/create";
+    $recvWindow = "5000"; $endpoint = "https://api.bybit.com/v5/order/create";
     $qtyString = number_format((float)$qty, 6, '.', '');
     $params = ["category" => "spot", "symbol" => "BTCUSDT", "side" => strtoupper($side), "orderType" => "Market", "qty" => $qtyString];
     $paramStr = json_encode($params);
@@ -176,10 +272,9 @@ function executeBybitLiveTrade($side, $qty, $price) {
     $ch = curl_init($endpoint);
     curl_setopt($ch, CURLOPT_RETURNTRANSFER, true); curl_setopt($ch, CURLOPT_POST, true); curl_setopt($ch, CURLOPT_POSTFIELDS, $paramStr);
     curl_setopt($ch, CURLOPT_HTTPHEADER, ['X-BAPI-API-KEY: ' . $apiKey, 'X-BAPI-SIGN: ' . $signature, 'X-BAPI-TIMESTAMP: ' . $timestamp, 'X-BAPI-RECV-WINDOW: ' . $recvWindow, 'Content-Type: application/json']);
-    $response = curl_exec($ch); curl_close($ch);
-    $result = json_decode($response, true);
+    $response = curl_exec($ch); curl_close($ch); $result = json_decode($response, true);
     
-    if (isset($result['retCode']) && $result['retCode'] === 0) return ["success" => true, "message" => "LIVE EXECUTED!"];
+    if (isset($result['retCode']) && $result['retCode'] === 0) return ["success" => true, "message" => "LIVE EXECUTED! ID: " . $result['result']['orderId']];
     return ["success" => false, "message" => "Bybit Error: " . ($result['retMsg'] ?? 'Unknown')];
 }
 
@@ -191,49 +286,45 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         $trade_amount = floatval($_POST['amount'] ?? 100); 
         if ($action === 'buy' && $_SESSION['open_trade'] === null && $_SESSION['usd_balance'] >= $trade_amount) {
             $btc_bought = round($trade_amount / $current_price, 6); 
-            $tradeResult = executeBybitLiveTrade("Buy", $btc_bought, $current_price);
+            $tradeResult = executeBybitLiveTrade("Buy", $btc_bought, $current_price, $isDemo);
             if ($tradeResult['success']) {
+                $stmt = $db->prepare("INSERT INTO trades (type, entry_price, amount_btc, status, created_at) VALUES ('BUY', ?, ?, 'OPEN', ?)");
+                $stmt->execute([$current_price, $btc_bought, date('Y-m-d H:i:s')]);
+                $db_id = $db->lastInsertId();
                 $_SESSION['usd_balance'] -= $trade_amount; $_SESSION['btc_balance'] += $btc_bought;
-                $_SESSION['open_trade'] = ['entry_price' => $current_price, 'amount_btc' => $btc_bought];
-                $_SESSION['trade_journal'][] = ['type' => 'SPOT BUY', 'price' => $current_price, 'amount' => $btc_bought, 'pnl' => 0, 'time' => date('H:i:s')];
+                $_SESSION['open_trade'] = ['entry_price' => $current_price, 'amount_btc' => $btc_bought, 'db_id' => $db_id];
                 $message = $tradeResult['message']; $messageType = "success";
             } else { $message = $tradeResult['message']; $messageType = "error"; }
         } elseif ($action === 'sell' && $_SESSION['open_trade'] !== null) {
             $btc_to_sell = round($_SESSION['btc_balance'], 6);
-            $tradeResult = executeBybitLiveTrade("Sell", $btc_to_sell, $current_price);
+            $tradeResult = executeBybitLiveTrade("Sell", $btc_to_sell, $current_price, $isDemo);
             if ($tradeResult['success']) {
                 $usd_earned = $btc_to_sell * $current_price;
                 $profit = $usd_earned - ($_SESSION['open_trade']['amount_btc'] * $_SESSION['open_trade']['entry_price']);
+                if (isset($_SESSION['open_trade']['db_id'])) {
+                    $stmt = $db->prepare("UPDATE trades SET status = 'CLOSED', pnl = ?, closed_at = ? WHERE id = ?");
+                    $stmt->execute([$profit, date('Y-m-d H:i:s'), $_SESSION['open_trade']['db_id']]);
+                }
                 $_SESSION['usd_balance'] += $usd_earned; $_SESSION['btc_balance'] = 0; $_SESSION['open_trade'] = null;
-                $_SESSION['trade_journal'][] = ['type' => 'SPOT SELL', 'price' => $current_price, 'amount' => $btc_to_sell, 'pnl' => $profit, 'time' => date('H:i:s')];
                 $message = $tradeResult['message'] . " PnL: $" . number_format($profit, 2); $messageType = "success";
             } else { $message = $tradeResult['message']; $messageType = "error"; }
-        }
+        } else { $message = "Insufficient funds or trade already open."; $messageType = "error"; }
     }
     elseif ($action === 'binary_call' || $action === 'binary_put') {
         $stake = floatval($_POST['stake'] ?? 10);
         if ($_SESSION['open_binary'] === null && $_SESSION['usd_balance'] >= $stake && $stake > 0) {
-            $duration = intval($_POST['duration']);
-            $direction = ($action === 'binary_call') ? 'CALL' : 'PUT';
-            
-            // Send Bybit order for the binary option stake
-            executeBybitLiveTrade($direction === 'CALL' ? 'Buy' : 'Sell', $stake / $current_price, $current_price);
-
+            $duration = intval($_POST['duration']); $direction = ($action === 'binary_call') ? 'CALL' : 'PUT';
+            executeBybitLiveTrade($direction === 'CALL' ? 'Buy' : 'Sell', $stake / $current_price, $current_price, $isDemo);
             $_SESSION['usd_balance'] -= $stake;
             $_SESSION['open_binary'] = ['direction' => $direction, 'entry_price' => $current_price, 'stake' => $stake, 'expiry' => time() + $duration];
             $message = "Binary $direction placed!"; $messageType = "success";
-        }
+        } else { $message = "Invalid stake or insufficient funds."; $messageType = "error"; }
     }
     elseif ($action === 'cash_out_binary') {
         if ($_SESSION['open_binary'] !== null) {
-            $bet = $_SESSION['open_binary'];
-            $locked_payout = floatval($_POST['locked_payout']); 
+            $bet = $_SESSION['open_binary']; $locked_payout = floatval($_POST['locked_payout']); 
             $profit = $locked_payout - $bet['stake'];
-            
-            $_SESSION['usd_balance'] += $locked_payout; 
-            $_SESSION['open_binary'] = null;
-            
-            $_SESSION['trade_journal'][] = ['type' => 'BINARY ' . $bet['direction'], 'price' => $current_price, 'amount' => $bet['stake'], 'pnl' => $profit, 'time' => date('H:i:s')];
+            $_SESSION['usd_balance'] += $locked_payout; $_SESSION['open_binary'] = null;
             $message = "Cashed Out! Added $" . number_format($locked_payout, 2) . " to balance."; $messageType = "success";
         }
     }
@@ -242,17 +333,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             $bet = $_SESSION['open_binary'];
             $isWin = ($bet['direction'] === 'CALL' && $current_price > $bet['entry_price']) || ($bet['direction'] === 'PUT' && $current_price < $bet['entry_price']);
             $payout = $isWin ? ($bet['stake'] * 1.90) : 0;
-            $_SESSION['usd_balance'] += $payout;
-            $profit = $payout - $bet['stake'];
+            $_SESSION['usd_balance'] += $payout; $profit = $payout - $bet['stake'];
             $_SESSION['open_binary'] = null;
-            $_SESSION['trade_journal'][] = ['type' => 'BINARY EXPIRY', 'price' => $current_price, 'amount' => $bet['stake'], 'pnl' => $profit, 'time' => date('H:i:s')];
             $message = $isWin ? "WIN! +$" . number_format($profit, 2) : "LOSS. -$" . number_format($bet['stake'], 2);
             $messageType = $isWin ? "success" : "error";
         }
     }
     elseif ($action === 'set_alert') {
-        $target = floatval($_POST['target'] ?? 0);
-        $condition = $_POST['condition'] ?? 'above';
+        $target = floatval($_POST['target'] ?? 0); $condition = $_POST['condition'] ?? 'above';
         if ($target > 0) {
             $_SESSION['price_alerts'][] = ['target' => $target, 'condition' => $condition];
             $message = "Alert set for $condition $" . number_format($target, 2); $messageType = "success";
@@ -260,24 +348,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     }
 
     if (isset($_POST['ajax'])) {
-        header('Content-Type: application/json');
-        echo json_encode(["success" => ($messageType === "success"), "message" => $message]);
-        exit;
+        header('Content-Type: application/json'); echo json_encode(["success" => ($messageType === "success"), "message" => $message]); exit;
     }
 }
 ?>
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <title>FFB Quant Terminal | Premium</title>
-    
     <link rel="manifest" href="manifest.json">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    
     <style>
         :root { 
             --bg-base: #060709; --bg-panel: #111318; --bg-hover: #1a1d24; --border-color: #232730; 
@@ -409,7 +492,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     </style>
 </head>
 <body>
-
     <div class="sidebar">
         <div class="sidebar-logo">F</div>
         <a href="index.php" class="nav-item <?php echo ($view === 'terminal' && $page !== 'ai_chat') ? 'active' : ''; ?>" title="Terminal"><i class="fas fa-chart-line"></i></a>
@@ -436,7 +518,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 <div class="chat-window" id="chat-window">
                     <div class="msg msg-ai">Hello Mr. Felix. I am connected to the Quant Engine and ready to assist you. You can now upload chart screenshots for me to analyze, or ask me any trading question.</div>
                 </div>
-                
                 <div class="chat-input-area">
                     <input type="file" id="image-upload" accept="image/*" style="display: none;" onchange="handleImageUpload(event)">
                     <button class="btn-image-upload" onclick="document.getElementById('image-upload').click()"><i class="fas fa-image"></i></button>
@@ -479,21 +560,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     <?php elseif ($view === 'journal'): ?>
         <div class="main-content">
             <div class="page-container">
-                <div class="page-header"><i class="fas fa-book text-gold"></i> Trade Journal</div>
+                <div class="page-header"><i class="fas fa-book text-gold"></i> Trade Journal (Live DB)</div>
                 <div class="panel" style="overflow-x: auto;">
-                    <?php if (empty($_SESSION['trade_journal'])): ?>
+                    <?php 
+                    $stmt = $db->query("SELECT * FROM trades ORDER BY id DESC LIMIT 50");
+                    $trades = $stmt->fetchAll(PDO::FETCH_ASSOC);
+                    if (empty($trades)): 
+                    ?>
                         <div style="text-align: center; color: var(--text-muted); padding: 20px;">No trades taken yet.</div>
                     <?php else: ?>
                         <table class="journal-table">
-                            <thead><tr><th>Time</th><th>Type</th><th>Price</th><th>Amount</th><th>PnL</th></tr></thead>
+                            <thead><tr><th>Time</th><th>Type</th><th>Entry</th><th>Amount</th><th>PnL</th><th>Status</th></tr></thead>
                             <tbody>
-                                <?php foreach (array_reverse($_SESSION['trade_journal']) as $log): ?>
+                                <?php foreach ($trades as $log): ?>
                                 <tr>
-                                    <td><?php echo $log['time']; ?></td>
+                                    <td><?php echo date('H:i', strtotime($log['created_at'])); ?></td>
                                     <td style="font-weight: bold;"><?php echo $log['type']; ?></td>
-                                    <td>$<?php echo number_format($log['price'], 2); ?></td>
-                                    <td><?php echo number_format($log['amount'], 6); ?></td>
+                                    <td>$<?php echo number_format($log['entry_price'], 2); ?></td>
+                                    <td><?php echo number_format($log['amount_btc'], 6); ?></td>
                                     <td class="<?php echo ($log['pnl'] >= 0) ? 'text-green' : 'text-red'; ?>"><?php echo ($log['pnl'] >= 0 ? '+' : '') . number_format($log['pnl'], 2); ?></td>
+                                    <td><?php echo $log['status']; ?></td>
                                 </tr>
                                 <?php endforeach; ?>
                             </tbody>
@@ -613,24 +699,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                         </div>
                     </div>
 
-                    <div class="panel alert-panel">
-                        <div class="panel-header"><div class="panel-title"><i class="fas fa-bell"></i> Price Alerts</div></div>
-                        <div class="alert-controls">
-                            <select id="alert-condition" class="alert-select"><option value="above">Above</option><option value="below">Below</option></select>
-                            <input type="number" id="alert-target" class="alert-input" placeholder="Target Price">
-                        </div>
-                        <button class="btn-alert" onclick="setAlert()">Set Alert</button>
-                    </div>
-
                     <div class="panel spot-panel">
                         <div class="panel-header"><div class="panel-title"><i class="fas fa-wallet"></i> Spot Execution</div></div>
                         <div class="wallet-grid">
-                            <div class="wallet-item"><span class="wallet-label">USDT Balance</span><div class="wallet-value" id="usd-balance">$<?php echo number_format($_SESSION['usd_balance'], 2); ?></div></div>
+                            <div class="wallet-item">
+                                <span class="wallet-label">USDT Balance</span>
+                                <div class="wallet-value" id="usd-balance">$<?php echo number_format($_SESSION['usd_balance'], 2); ?></div>
+                            </div>
                             <div class="wallet-item"><span class="wallet-label">BTC Balance</span><div class="wallet-value" id="btc-balance"><?php echo number_format($_SESSION['btc_balance'], 6); ?></div></div>
                         </div>
+
+                        <!-- DEMO/LIVE TOGGLE BUTTON -->
+                        <a href="?toggle_mode=1" class="btn" style="background: <?php echo $isDemo ? 'var(--accent-gold)' : 'var(--bg-hover)'; ?>; color: <?php echo $isDemo ? '#000' : 'var(--text-main)'; ?>; border: 1px solid <?php echo $isDemo ? 'var(--accent-gold)' : 'var(--border-color)'; ?>; margin-bottom: 15px; text-decoration: none;">
+                            <i class="fas <?php echo $isDemo ? 'fa-flask' : 'fa-bolt'; ?>"></i> 
+                            Switch to <?php echo $isDemo ? 'LIVE' : 'DEMO'; ?> Account
+                        </a>
+
                         <div style="background: rgba(255,255,255,0.02); border: 1px solid var(--border-color); padding: 12px; border-radius: 8px; margin-bottom: 15px;">
                             <div style="display: flex; justify-content: space-between; margin-bottom: 5px;">
-                                <span class="wallet-label">Risk Allocation</span><span class="wallet-label text-blue" id="calculated-risk">1% = $132.50</span>
+                                <span class="wallet-label">Risk Allocation</span><span class="wallet-label text-blue" id="calculated-risk">1% = $0.00</span>
                             </div>
                             <input type="range" id="risk-slider" min="1" max="10" value="1" oninput="calculateRisk()">
                         </div>
@@ -662,8 +749,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 isTabActive = true;
                 if (currentView === 'terminal' && currentPage !== 'ai_chat') {
                     console.log("Tab active again. Syncing data...");
-                    loadInitialData(); // Refresh chart data & websocket
-                    setTimeout(runQuantAI, 1000); // Refresh AI signal
+                    loadInitialData(); 
+                    setTimeout(runQuantAI, 1000); 
                 }
             } else {
                 isTabActive = false;
@@ -747,16 +834,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             }
 
             function connectWebSocket() {
-                if (ws) {
-                    ws.close(); // Close old connection if exists
-                }
+                if (ws) { ws.close(); }
                 ws = new WebSocket('wss://stream.bybit.com/v5/public/spot');
                 ws.onopen = () => { 
                     console.log("WebSocket Connected.");
                     ws.send(JSON.stringify({ "op": "subscribe", "args": ["publicTrade.BTCUSDT"] })); 
                 };
                 ws.onmessage = (event) => {
-                    if (!isTabActive) return; // Ignore messages if tab is asleep
+                    if (!isTabActive) return; 
                     const data = JSON.parse(event.data);
                     if (data.topic === 'publicTrade.BTCUSDT') {
                         const price = parseFloat(data.data[0].p);
@@ -773,9 +858,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 };
                 ws.onclose = () => {
                     console.log("WebSocket Disconnected. Reconnecting in 3s...");
-                    if (isTabActive) {
-                        setTimeout(connectWebSocket, 3000); // Auto reconnect if tab is still open
-                    }
+                    if (isTabActive) { setTimeout(connectWebSocket, 3000); }
                 };
             }
 
@@ -791,7 +874,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             }
 
             async function runQuantAI() {
-                if (!isTabActive) return; // Don't waste API calls if tab is hidden
+                if (!isTabActive) return; 
                 try {
                     const response = await fetch('?action=analyze');
                     const data = await response.json();
@@ -865,9 +948,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 const interval = setInterval(() => {
                     const now = new Date().getTime(); const distance = expiry - now;
                     if (distance < 0) { clearInterval(interval); timerEl.innerText = "SETTLING..."; resolveBinary(); return; }
+                    const hours = Math.floor((distance % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
                     const minutes = Math.floor((distance % (1000 * 60 * 60)) / (1000 * 60));
                     const seconds = Math.floor((distance % (1000 * 60)) / 1000);
-                    timerEl.innerText = `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
+                    if (hours > 0) {
+                        timerEl.innerText = `${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
+                    } else {
+                        timerEl.innerText = `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
+                    }
+                    if (currentPrice > 0) updateBinaryPnL(currentPrice);
                 }, 1000);
             }
 
