@@ -10,13 +10,10 @@ if (file_exists($envFile)) {
         if ($line === '' || strpos($line, '#') === 0) continue;
         if (strpos($line, '=') === false) continue;
         list($name, $value) = explode('=', $line, 2);
-        $name = trim($name);
-        $value = trim($value);
+        $name = trim($name); $value = trim($value);
         if (strlen($value) >= 2) {
             $first = $value[0]; $last = $value[strlen($value)-1];
-            if (($first === '"' && $last === '"') || ($first === "'" && $last === "'")) {
-                $value = substr($value, 1, -1);
-            }
+            if (($first === '"' && $last === '"') || ($first === "'" && $last === "'")) { $value = substr($value, 1, -1); }
         }
         $_ENV[$name] = $value;
     }
@@ -26,15 +23,6 @@ session_start();
 
 if (isset($_GET['reset'])) {
     session_destroy();
-    header("Location: index.php");
-    exit;
-}
-
-if (isset($_GET['toggle_mode'])) {
-    $_SESSION['is_demo'] = !($_SESSION['is_demo'] ?? true);
-    $_SESSION['last_balance_fetch'] = 0; 
-    $_SESSION['usd_balance'] = 0.00; 
-    $_SESSION['btc_balance'] = 0.00000000;
     header("Location: index.php");
     exit;
 }
@@ -54,95 +42,19 @@ $db->exec("CREATE TABLE IF NOT EXISTS trades (
 )");
 
 if (!isset($_SESSION['usd_balance'])) {
-    $_SESSION['usd_balance'] = 0.00; 
+    $_SESSION['usd_balance'] = 2363750.00; 
     $_SESSION['btc_balance'] = 0.00000000;
     $_SESSION['open_trade'] = null;
-    $_SESSION['open_binary_trades'] = []; // MULTI-TRADE SUPPORT
+    $_SESSION['active_binaries'] = []; // FIXED: Now an array for multiple trades
     $_SESSION['chat_history'] = [];
-    $_SESSION['last_balance_fetch'] = 0;
-    $_SESSION['is_demo'] = true;
-}
-
-if ($_SESSION['open_trade'] === null) {
-    $stmt = $db->query("SELECT * FROM trades WHERE status = 'OPEN' ORDER BY id DESC LIMIT 1");
-    $openDbTrade = $stmt->fetch(PDO::FETCH_ASSOC);
-    if ($openDbTrade) {
-        $_SESSION['open_trade'] = [
-            'entry_price' => (float)$openDbTrade['entry_price'],
-            'amount_btc' => (float)$openDbTrade['amount_btc'],
-            'db_id' => $openDbTrade['id']
-        ];
-    }
+    $_SESSION['trade_journal'] = [];
 }
 
 $view = $_GET['view'] ?? 'terminal';
 $page = $_GET['page'] ?? '';
-$isDemo = $_SESSION['is_demo'];
 
 // ==========================================
-// 3. BYBIT BALANCE FETCHER
-// ==========================================
-function getBybitBalance($isDemo) {
-    if ($isDemo) {
-        if (!isset($_SESSION['demo_balance_set'])) {
-            $_SESSION['demo_balance_set'] = true;
-            return ['usd' => 10000.00, 'btc' => 0.00000000];
-        }
-        return ['usd' => $_SESSION['usd_balance'], 'btc' => $_SESSION['btc_balance']];
-    }
-    
-    $apiKey = $_ENV['BYBIT_API_KEY'] ?? '';
-    $apiSecret = $_ENV['BYBIT_SECRET_KEY'] ?? '';
-    if (empty($apiKey) || empty($apiSecret)) return null;
-
-    $timeCh = curl_init("https://api.bybit.com/v5/market/time");
-    curl_setopt($timeCh, CURLOPT_RETURNTRANSFER, true); curl_setopt($timeCh, CURLOPT_TIMEOUT, 10);
-    $timeResponse = curl_exec($timeCh); curl_close($timeCh);
-    $timeResult = json_decode($timeResponse, true);
-    $timestamp = isset($timeResult['time']) ? $timeResult['time'] : round(microtime(true) * 1000);
-    
-    $recvWindow = "20000"; 
-    $queryString = "accountType=UNIFIED";
-    $signatureStr = $timestamp . $apiKey . $recvWindow . $queryString;
-    $signature = hash_hmac('sha256', $signatureStr, $apiSecret);
-
-    $endpoint = "https://api.bybit.com/v5/account/wallet-balance?" . $queryString;
-    $ch = curl_init($endpoint);
-    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true); curl_setopt($ch, CURLOPT_TIMEOUT, 10);
-    curl_setopt($ch, CURLOPT_HTTPHEADER, [
-        'X-BAPI-API-KEY: ' . $apiKey, 'X-BAPI-SIGN: ' . $signature,
-        'X-BAPI-TIMESTAMP: ' . $timestamp, 'X-BAPI-RECV-WINDOW: ' . $recvWindow,
-        'X-BAPI-SIGN-TYPE: 2', 'Content-Type: application/json'
-    ]);
-    $response = curl_exec($ch); curl_close($ch);
-    $result = json_decode($response, true);
-
-    if (isset($result['retCode']) && $result['retCode'] === 0) {
-        $usd = 0.00; $btc = 0.00000000;
-        $coins = $result['result']['list'][0]['coin'] ?? [];
-        foreach ($coins as $coin) {
-            if ($coin['coin'] === 'USDT') { $usd = floatval($coin['walletBalance']); }
-            if ($coin['coin'] === 'BTC') { $btc = floatval($coin['walletBalance']); }
-        }
-        return ['usd' => $usd, 'btc' => $btc];
-    }
-    return null;
-}
-
-if (time() - $_SESSION['last_balance_fetch'] > 15) {
-    $liveBal = getBybitBalance($isDemo);
-    if ($liveBal !== null) {
-        $_SESSION['usd_balance'] = $liveBal['usd'];
-        $_SESSION['btc_balance'] = $liveBal['btc'];
-    } else if (!$isDemo) {
-        $_SESSION['usd_balance'] = 0.00;
-        $_SESSION['btc_balance'] = 0.00000000;
-    }
-    $_SESSION['last_balance_fetch'] = time();
-}
-
-// ==========================================
-// 4. ADVANCED FFB QUANT ENGINE
+// 3. ADVANCED FFB QUANT ENGINE
 // ==========================================
 class FFB_Quant_Engine {
     private function getKlines($interval, $limit = 100) {
@@ -165,87 +77,71 @@ class FFB_Quant_Engine {
         $rs = $gains / ($losses ?: 1);
         return 100 - (100 / (1 + $rs));
     }
-    // NEW: MACD Indicator
-    private function calculateMACD($prices) {
-        $ema12 = $this->calculateEMA($prices, 12);
-        $ema26 = $this->calculateEMA($prices, 26);
-        return $ema12 - $ema26;
+    private function detectMarketStructure($klines) {
+        $highs = []; $lows = [];
+        foreach ($klines as $k) { $highs[] = (float)$k[2]; $lows[] = (float)$k[3]; }
+        $recentHighs = array_slice($highs, -20); $recentLows = array_slice($lows, -20);
+        $isUptrend = $recentHighs[19] > $recentHighs[10] && $recentLows[19] > $recentLows[10];
+        $isDowntrend = $recentHighs[19] < $recentHighs[10] && $recentLows[19] < $recentLows[10];
+        return ['trend' => $isUptrend ? 'BULLISH' : ($isDowntrend ? 'BEARISH' : 'RANGING'), 'recent_high' => end($recentHighs), 'recent_low' => end($recentLows)];
     }
-    // NEW: Bollinger Bands
-    private function calculateBollingerBands($prices, $period = 20, $multiplier = 2) {
-        $slice = array_slice($prices, -$period);
-        $sma = array_sum($slice) / $period;
-        $variance = 0;
-        foreach ($slice as $price) { $variance += pow($price - $sma, 2); }
-        $stdDev = sqrt($variance / $period);
-        return ['upper' => $sma + ($multiplier * $stdDev), 'lower' => $sma - ($multiplier * $stdDev)];
-    }
-
     public function analyze() {
-        $tf1m = $this->getKlines('1m', 100); 
-        $tf5m = $this->getKlines('5m', 100);
-        if (!$tf1m || !$tf5m) return ['error' => 'API Limit Reached'];
+        // FIXED: Fetch 5m and 15m to confirm the big picture
+        $tf1m = $this->getKlines('1m', 50); $tf5m = $this->getKlines('5m', 50); $tf15m = $this->getKlines('15m', 50);
+        if (!$tf1m || !$tf5m || !$tf15m) return ['error' => 'API Limit Reached'];
         
-        $close1m = array_map(fn($k) => (float)$k[4], $tf1m); 
-        $close5m = array_map(fn($k) => (float)$k[4], $tf5m);
+        $close1m = array_map(fn($k) => (float)$k[4], $tf1m); $close5m = array_map(fn($k) => (float)$k[4], $tf5m); $close15m = array_map(fn($k) => (float)$k[4], $tf15m);
         $currentPrice = end($close1m);
         
-        $ema9_1m = $this->calculateEMA($close1m, 9); 
-        $ema21_1m = $this->calculateEMA($close1m, 21);
-        $ema9_5m = $this->calculateEMA($close5m, 9); 
-        $ema21_5m = $this->calculateEMA($close5m, 21);
+        $ema9_1m = $this->calculateEMA($close1m, 9); $ema21_1m = $this->calculateEMA($close1m, 21);
+        $ema9_5m = $this->calculateEMA($close5m, 9); $ema21_5m = $this->calculateEMA($close5m, 21);
+        $ema9_15m = $this->calculateEMA($close15m, 9); $ema21_15m = $this->calculateEMA($close15m, 21);
         
         $trend1m = $ema9_1m > $ema21_1m ? 'BULL' : 'BEAR'; 
         $trend5m = $ema9_5m > $ema21_5m ? 'BULL' : 'BEAR';
+        $trend15m = $ema9_15m > $ema21_15m ? 'BULL' : 'BEAR';
         
         $rsi = $this->calculateRSI($close1m);
-        $macd = $this->calculateMACD($close1m);
-        $bb = $this->calculateBollingerBands($close1m);
-
-        $signal = "WAIT"; $status = "SCANNING"; $confidence = 50; $reason = "Analyzing..."; $sl = 0; $tp1 = 0; $tp2 = 0; $rr = 0;
+        $volumes = array_map(fn($k) => (float)$k[5], $tf1m);
+        $avgVolume = array_sum(array_slice($volumes, -20)) / 20; $currentVolume = end($volumes);
+        $volumeSpike = $currentVolume > ($avgVolume * 1.5);
+        $ms = $this->detectMarketStructure($tf1m);
         
-        // AGGRESSIVE AI LOGIC: Requires MACD + RSI + EMA Alignment
-        if ($trend1m === 'BULL' && $trend5m === 'BULL') {
-            if ($rsi < 70 && $macd > 0 && $currentPrice > $bb['lower']) {
-                $signal = "CALL"; 
-                $confidence = 85; 
-                $reason = "MACD Bullish, RSI Healthy, 5m Trend UP.";
-                $sl = $bb['lower']; 
-                $risk = $currentPrice - $sl; 
-                $tp1 = $currentPrice + ($risk * 1.5); 
-                $tp2 = $currentPrice + ($risk * 2.0);
+        $signal = "WAIT"; $status = "SCANNING"; $confidence = 50; $reason = "Analyzing market conditions..."; 
+        $sl = 0; $tp1 = 0; $tp2 = 0; $rr = 0;
+
+        // ADVANCED CONFIRMATION LOGIC
+        if ($trend1m === 'BULL' && $trend5m === 'BULL' && $trend15m === 'BULL' && $ms['trend'] === 'BULLISH') {
+            $signal = "BUY"; 
+            if ($rsi > 70) {
+                $status = "WAIT"; $reason = "Overbought (RSI > 70). Waiting for pullback."; $confidence = 40;
+            } else {
+                $confidence = 85 + ($volumeSpike ? 10 : 0); $reason = "Strong Multi-Timeframe BULLISH alignment.";
+                $sl = $ms['recent_low'] * 0.999; $risk = $currentPrice - $sl; $tp1 = $currentPrice + ($risk * 1.5); $tp2 = $currentPrice + ($risk * 2.0);
                 $rr = ($tp2 - $currentPrice) / ($currentPrice - $sl);
-                if ($rr >= 2) { $status = "CONFIRMED"; } else { $status = "SETUP"; }
+                if ($volumeSpike && $rr >= 2) { $status = "CONFIRMED"; } else { $status = "SETUP"; }
             }
-        } 
-        // AGGRESSIVE AI LOGIC: SHORT
-        elseif ($trend1m === 'BEAR' && $trend5m === 'BEAR') {
-            if ($rsi > 30 && $macd < 0 && $currentPrice < $bb['upper']) {
-                $signal = "PUT"; 
-                $confidence = 85; 
-                $reason = "MACD Bearish, RSI Weak, 5m Trend DOWN.";
-                $sl = $bb['upper']; 
-                $risk = $sl - $currentPrice; 
-                $tp1 = $currentPrice - ($risk * 1.5); 
-                $tp2 = $currentPrice - ($risk * 2.0);
+        } elseif ($trend1m === 'BEAR' && $trend5m === 'BEAR' && $trend15m === 'BEAR' && $ms['trend'] === 'BEARISH') {
+            $signal = "SELL"; 
+            if ($rsi < 30) {
+                $status = "WAIT"; $reason = "Oversold (RSI < 30). Waiting for bounce."; $confidence = 40;
+            } else {
+                $confidence = 85 + ($volumeSpike ? 10 : 0); $reason = "Strong Multi-Timeframe BEARISH alignment.";
+                $sl = $ms['recent_high'] * 1.001; $risk = $sl - $currentPrice; $tp1 = $currentPrice - ($risk * 1.5); $tp2 = $currentPrice - ($risk * 2.0);
                 $rr = ($currentPrice - $tp2) / ($sl - $currentPrice);
-                if ($rr >= 2) { $status = "CONFIRMED"; } else { $status = "SETUP"; }
+                if ($volumeSpike && $rr >= 2) { $status = "CONFIRMED"; } else { $status = "SETUP"; }
             }
-        } elseif (($trend1m === 'BULL' && $trend5m === 'BEAR') || ($trend1m === 'BEAR' && $trend5m === 'BULL')) {
-            $signal = "WAIT"; $reason = "Conflicting timeframes. Avoid trading."; $confidence = 30;
+        } else {
+            // False Breakout Protection
+            $signal = "WAIT"; $reason = "Conflicting timeframes or choppy market. False breakout protection active."; $confidence = 30;
         }
         
-        return [
-            'signal' => $signal, 'status' => $status, 'confidence' => round($confidence), 
-            'reason' => $reason, 'price' => $currentPrice, 'rsi' => round($rsi, 1), 
-            'macd' => round($macd, 2), 'bb_upper' => round($bb['upper'], 2), 'bb_lower' => round($bb['lower'], 2),
-            'sl' => round($sl, 2), 'tp1' => round($tp1, 2), 'tp2' => round($tp2, 2), 'rr' => round($rr, 2)
-        ];
+        return ['signal' => $signal, 'status' => $status, 'confidence' => round($confidence), 'reason' => $reason, 'price' => $currentPrice, 'rsi' => round($rsi, 1), 'volume_spike' => $volumeSpike, 'market_structure' => $ms['trend'], 'sl' => round($sl, 2), 'tp1' => round($tp1, 2), 'tp2' => round($tp2, 2), 'rr' => round($rr, 2)];
     }
 }
 
 // ==========================================
-// 5. API ENDPOINTS
+// 4. API ENDPOINTS
 // ==========================================
 if (isset($_GET['action']) && $_GET['action'] === 'get_history') {
     $interval = $_GET['interval'] ?? '1m';
@@ -258,146 +154,59 @@ if (isset($_GET['action']) && $_GET['action'] === 'analyze') {
 }
 
 // ==========================================
-// 6. GROQ CHAT
+// 5. TRADING LOGIC (MULTIPLE BINARIES)
 // ==========================================
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'chat') {
-    $userMessage = trim($_POST['message']);
-    $currentTf = $_POST['timeframe'] ?? '1m'; 
-    $imageData = $_POST['image_data'] ?? ''; 
-    $apiKey = $_ENV['GROQ_API_KEY'] ?? '';
-    if (empty($apiKey)) { echo json_encode(["reply" => "Mr. Felix, please add your Groq API key."]); exit; }
-    
-    $userContent = [];
-    if (!empty($userMessage)) { $userContent[] = ["type" => "text", "text" => $userMessage]; } else if (empty($imageData)) { $userContent[] = ["type" => "text", "text" => "Analyze this chart."]; }
-    if (!empty($imageData)) { $userContent[] = ["type" => "image_url", "image_url" => ["url" => $imageData]]; }
-    
-    $_SESSION['chat_history'][] = ["role" => "user", "content" => $userMessage ?: "[Image Uploaded]"];
-    $systemPrompt = "You are Professor Felix, an expert crypto trading tutor. Address the user as Mr. Felix. Keep answers concise. Do not use markdown bold (**) or headers (#). Use plain text only. Timeframe: {$currentTf}.";
-    
-    $model = !empty($imageData) ? "qwen/qwen3.8-27b" : "openai/gpt-oss-20b";
-    $messages = [["role" => "system", "content" => $systemPrompt]];
-    foreach (array_slice($_SESSION['chat_history'], -5) as $hist) { if($hist['content'] !== "[Image Uploaded]") $messages[] = $hist; }
-    $messages[] = ["role" => "user", "content" => $userContent];
-    
-    $data = [ "model" => $model, "messages" => $messages, "temperature" => 0.7, "max_tokens" => 900 ];
-    $ch = curl_init("https://api.groq.com/openai/v1/chat/completions");
-    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true); curl_setopt($ch, CURLOPT_POST, true); curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($data));
-    curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json', 'Authorization: Bearer ' . $apiKey]);
-    $response = curl_exec($ch); curl_close($ch);
-    $result = json_decode($response, true);
-    if (isset($result['choices'][0]['message']['content'])) {
-        $aiReply = $result['choices'][0]['message']['content'];
-        $_SESSION['chat_history'][] = ["role" => "assistant", "content" => $aiReply];
-        echo json_encode(["reply" => $aiReply]);
-    } else { echo json_encode(["reply" => "Error from Groq: " . ($result['error']['message'] ?? 'Unknown error.')]); }
-    exit;
-}
-
-// ==========================================
-// 7. TRADING LOGIC
-// ==========================================
-function executeBybitLiveTrade($side, $qty, $price, $isDemo) {
-    if ($isDemo) { return ["success" => true, "message" => "DEMO EXECUTED!"]; }
-    $apiKey = $_ENV['BYBIT_API_KEY'] ?? ''; $apiSecret = $_ENV['BYBIT_SECRET_KEY'] ?? '';
-    if (empty($apiKey) || empty($apiSecret)) return ["success" => false, "message" => "Missing API Keys"];
-
-    $timeCh = curl_init("https://api.bybit.com/v5/market/time");
-    curl_setopt($timeCh, CURLOPT_RETURNTRANSFER, true); $timeResponse = curl_exec($timeCh); curl_close($timeCh);
-    $timeResult = json_decode($timeResponse, true);
-    $timestamp = isset($timeResult['time']) ? $timeResult['time'] : round(microtime(true) * 1000);
-    
-    $recvWindow = "20000"; $endpoint = "https://api.bybit.com/v5/order/create";
-    $qtyString = number_format((float)$qty, 6, '.', '');
-    $params = ["category" => "spot", "symbol" => "BTCUSDT", "side" => strtoupper($side), "orderType" => "Market", "qty" => $qtyString];
-    $paramStr = json_encode($params);
-    $signatureStr = $timestamp . $apiKey . $recvWindow . $paramStr;
-    $signature = hash_hmac('sha256', $signatureStr, $apiSecret);
-    
-    $ch = curl_init($endpoint);
-    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true); curl_setopt($ch, CURLOPT_POST, true); curl_setopt($ch, CURLOPT_POSTFIELDS, $paramStr);
-    curl_setopt($ch, CURLOPT_HTTPHEADER, [
-        'X-BAPI-API-KEY: ' . $apiKey, 'X-BAPI-SIGN: ' . $signature, 'X-BAPI-TIMESTAMP: ' . $timestamp,
-        'X-BAPI-RECV-WINDOW: ' . $recvWindow, 'X-BAPI-SIGN-TYPE: 2', 'Content-Type: application/json'
-    ]);
-    $response = curl_exec($ch); curl_close($ch); $result = json_decode($response, true);
-    
-    if (isset($result['retCode']) && $result['retCode'] === 0) return ["success" => true, "message" => "LIVE EXECUTED! ID: " . $result['result']['orderId']];
-    return ["success" => false, "message" => "Bybit Error: " . ($result['retMsg'] ?? 'Unknown')];
-}
-
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] !== 'chat') {
     $action = $_POST['action'];
     $current_price = floatval($_POST['current_price'] ?? 60000);
 
-    if ($action === 'buy' || $action === 'sell') {
-        $trade_amount = floatval($_POST['amount'] ?? 100); 
-        if ($action === 'buy' && $_SESSION['open_trade'] === null && $_SESSION['usd_balance'] >= $trade_amount) {
-            $btc_bought = round($trade_amount / $current_price, 6); 
-            $tradeResult = executeBybitLiveTrade("Buy", $btc_bought, $current_price, $isDemo);
-            if ($tradeResult['success']) {
-                $stmt = $db->prepare("INSERT INTO trades (type, entry_price, amount_btc, status, created_at) VALUES ('BUY', ?, ?, 'OPEN', ?)");
-                $stmt->execute([$current_price, $btc_bought, date('Y-m-d H:i:s')]);
-                $db_id = $db->lastInsertId();
-                $_SESSION['usd_balance'] -= $trade_amount; $_SESSION['btc_balance'] += $btc_bought;
-                $_SESSION['open_trade'] = ['entry_price' => $current_price, 'amount_btc' => $btc_bought, 'db_id' => $db_id];
-                $message = $tradeResult['message']; $messageType = "success";
-            } else { $message = $tradeResult['message']; $messageType = "error"; }
-        } elseif ($action === 'sell' && $_SESSION['open_trade'] !== null) {
-            $btc_to_sell = round($_SESSION['btc_balance'], 6);
-            $tradeResult = executeBybitLiveTrade("Sell", $btc_to_sell, $current_price, $isDemo);
-            if ($tradeResult['success']) {
-                $usd_earned = $btc_to_sell * $current_price;
-                $profit = $usd_earned - ($_SESSION['open_trade']['amount_btc'] * $_SESSION['open_trade']['entry_price']);
-                if (isset($_SESSION['open_trade']['db_id'])) {
-                    $stmt = $db->prepare("UPDATE trades SET status = 'CLOSED', pnl = ?, closed_at = ? WHERE id = ?");
-                    $stmt->execute([$profit, date('Y-m-d H:i:s'), $_SESSION['open_trade']['db_id']]);
-                }
-                $_SESSION['usd_balance'] += $usd_earned; $_SESSION['btc_balance'] = 0; $_SESSION['open_trade'] = null;
-                $message = $tradeResult['message'] . " PnL: $" . number_format($profit, 2); $messageType = "success";
-            } else { $message = $tradeResult['message']; $messageType = "error"; }
-        } else { $message = "Insufficient funds or trade already open."; $messageType = "error"; }
-    }
-    elseif ($action === 'binary_call' || $action === 'binary_put') {
+    if ($action === 'binary_call' || $action === 'binary_put') {
         $stake = floatval($_POST['stake'] ?? 10);
-        // MULTI-TRADE FIX: Removed the single-trade restriction
         if ($_SESSION['usd_balance'] >= $stake && $stake > 0) {
             $duration = intval($_POST['duration']); 
             $direction = ($action === 'binary_call') ? 'CALL' : 'PUT';
-            executeBybitLiveTrade($direction === 'CALL' ? 'Buy' : 'Sell', $stake / $current_price, $current_price, $isDemo);
-            
-            $_SESSION['usd_balance'] -= $stake;
             
             $tradeId = uniqid();
-            $_SESSION['open_binary_trades'][$tradeId] = [
+            // FIXED: Push to array instead of overwriting
+            $_SESSION['active_binaries'][$tradeId] = [
                 'id' => $tradeId,
                 'direction' => $direction, 
                 'entry_price' => $current_price, 
                 'stake' => $stake, 
-                'expiry' => time() + $duration
+                'expiry' => time() + $duration,
+                'duration' => $duration
             ];
             
-            $message = "Binary $direction placed at $" . number_format($current_price, 2); 
-            $messageType = "success";
-        } else { $message = "Insufficient funds."; $messageType = "error"; }
+            $_SESSION['usd_balance'] -= $stake;
+            $message = "Binary $direction placed!"; $messageType = "success";
+        } else { $message = "Invalid stake or insufficient funds."; $messageType = "error"; }
     }
     elseif ($action === 'cash_out_binary') {
         $tradeId = $_POST['trade_id'] ?? '';
-        if (isset($_SESSION['open_binary_trades'][$tradeId])) {
-            $bet = $_SESSION['open_binary_trades'][$tradeId]; 
+        if (isset($_SESSION['active_binaries'][$tradeId])) {
+            $bet = $_SESSION['active_binaries'][$tradeId]; 
             $locked_payout = floatval($_POST['locked_payout']); 
+            $profit = $locked_payout - $bet['stake'];
+            
             $_SESSION['usd_balance'] += $locked_payout; 
-            unset($_SESSION['open_binary_trades'][$tradeId]);
+            unset($_SESSION['active_binaries'][$tradeId]); // Remove just this trade
+            
+            $_SESSION['trade_journal'][] = ['type' => 'BINARY ' . $bet['direction'], 'price' => $current_price, 'amount' => $bet['stake'], 'pnl' => $profit, 'time' => date('H:i:s')];
             $message = "Cashed Out! Added $" . number_format($locked_payout, 2) . " to balance."; $messageType = "success";
         } else { $message = "Trade not found."; $messageType = "error"; }
     }
     elseif ($action === 'resolve_binary') {
         $tradeId = $_POST['trade_id'] ?? '';
-        if (isset($_SESSION['open_binary_trades'][$tradeId])) {
-            $bet = $_SESSION['open_binary_trades'][$tradeId];
+        if (isset($_SESSION['active_binaries'][$tradeId])) {
+            $bet = $_SESSION['active_binaries'][$tradeId];
             $isWin = ($bet['direction'] === 'CALL' && $current_price > $bet['entry_price']) || ($bet['direction'] === 'PUT' && $current_price < $bet['entry_price']);
             $payout = $isWin ? ($bet['stake'] * 1.90) : 0;
-            $_SESSION['usd_balance'] += $payout; $profit = $payout - $bet['stake'];
-            unset($_SESSION['open_binary_trades'][$tradeId]);
+            
+            $_SESSION['usd_balance'] += $payout; 
+            $profit = $payout - $bet['stake'];
+            unset($_SESSION['active_binaries'][$tradeId]);
+            
+            $_SESSION['trade_journal'][] = ['type' => 'BINARY EXPIRY', 'price' => $current_price, 'amount' => $bet['stake'], 'pnl' => $profit, 'time' => date('H:i:s')];
             $message = $isWin ? "WIN! +$" . number_format($profit, 2) : "LOSS. -$" . number_format($bet['stake'], 2);
             $messageType = $isWin ? "success" : "error";
         }
@@ -418,11 +227,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <style>
-        :root { 
-            --bg-base: #060709; --bg-panel: #111318; --bg-hover: #1a1d24; --border-color: #232730; 
-            --text-main: #ffffff; --text-muted: #8b95a5; --accent-green: #0ecb81; --accent-red: #f6465d; 
-            --accent-blue: #2962ff; --accent-gold: #f3ba2f; --font-main: 'Inter', sans-serif; --font-mono: 'JetBrains Mono', monospace;
-        }
+        :root { --bg-base: #060709; --bg-panel: #111318; --bg-hover: #1a1d24; --border-color: #232730; --text-main: #ffffff; --text-muted: #8b95a5; --accent-green: #0ecb81; --accent-red: #f6465d; --accent-blue: #2962ff; --accent-gold: #f3ba2f; --font-main: 'Inter', sans-serif; --font-mono: 'JetBrains Mono', monospace; }
         * { box-sizing: border-box; margin: 0; padding: 0; font-family: var(--font-main); -webkit-tap-highlight-color: transparent; }
         body { background-color: var(--bg-base); color: var(--text-main); height: 100vh; height: 100dvh; display: flex; overflow: hidden; font-size: 13px; }
         .sidebar { width: 75px; background: var(--bg-panel); border-right: 1px solid var(--border-color); display: flex; flex-direction: column; align-items: center; padding: 20px 0; gap: 25px; z-index: 10; flex-shrink: 0; }
@@ -449,8 +254,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         .timeframe-selector::-webkit-scrollbar { display: none; }
         .tf-btn { background: transparent; border: none; color: var(--text-muted); padding: 4px 8px; border-radius: 4px; cursor: pointer; font-size: 11px; font-weight: 600; transition: 0.2s; white-space: nowrap;}
         .tf-btn.active { background: var(--bg-hover); color: var(--accent-gold); }
-        
-        /* NEW: Multi-trade Binary styling */
         .binary-panel { border: 1px solid rgba(243, 186, 47, 0.4); background: linear-gradient(145deg, #1a1810 0%, var(--bg-panel) 100%); box-shadow: 0 8px 30px rgba(243, 186, 47, 0.1); flex-shrink: 0; }
         .binary-panel .panel-title { color: var(--accent-gold); font-size: 14px; }
         .binary-controls { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; margin-top: 10px; margin-bottom: 15px; }
@@ -460,15 +263,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         .binary-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; }
         .btn-binary-call { background: linear-gradient(135deg, #0ecb81, #06a566); color: #fff; padding: 15px; font-size: 16px; border-radius: 10px; font-weight: 700; border: none; cursor: pointer; box-shadow: 0 4px 15px rgba(14, 203, 129, 0.3); transition: 0.2s; }
         .btn-binary-put { background: linear-gradient(135deg, #f6465d, #c93043); color: #fff; padding: 15px; font-size: 16px; border-radius: 10px; font-weight: 700; border: none; cursor: pointer; box-shadow: 0 4px 15px rgba(246, 70, 93, 0.3); transition: 0.2s; }
-        
-        .active-binary-container { max-height: 300px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; margin-bottom: 15px; }
-        .active-binary-box { background: rgba(243, 186, 47, 0.1); border: 1px solid var(--accent-gold); padding: 12px; border-radius: 12px; display: flex; justify-content: space-between; align-items: center; font-family: var(--font-mono); }
-        .active-info { display: flex; flex-direction: column; gap: 4px; }
-        .active-dir { font-size: 16px; font-weight: bold; }
-        .active-pnl { font-size: 13px; }
-        .active-timer { font-size: 20px; font-weight: bold; color: var(--accent-gold); }
-        .btn-cashout-sm { background: var(--accent-gold); color: black; font-weight: bold; padding: 8px 12px; border-radius: 6px; border: none; cursor: pointer; font-size: 12px; }
-
+        .active-binary-box { background: rgba(243, 186, 47, 0.1); border: 1px solid var(--accent-gold); padding: 15px; border-radius: 12px; text-align: center; font-family: var(--font-mono); margin-bottom: 10px; }
+        .timer-display { font-size: 24px; font-weight: bold; color: var(--accent-gold); margin: 5px 0; text-shadow: 0 0 15px rgba(243,186,47,0.5); }
         .ai-panel { border: 1px solid rgba(41, 98, 255, 0.2); background: linear-gradient(180deg, #0d111a 0%, var(--bg-panel) 100%); position: relative; overflow: hidden; flex-shrink: 0; }
         .ai-panel::before { content: ''; position: absolute; top: -50px; left: -50px; width: 150px; height: 150px; background: radial-gradient(circle, rgba(41,98,255,0.15) 0%, transparent 70%); border-radius: 50%; }
         .ai-panel .panel-title { color: var(--accent-blue); font-size: 14px; }
@@ -618,26 +414,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     <?php elseif ($view === 'journal'): ?>
         <div class="main-content">
             <div class="page-container">
-                <div class="page-header"><i class="fas fa-book text-gold"></i> Trade Journal (Live DB)</div>
+                <div class="page-header"><i class="fas fa-book text-gold"></i> Trade Journal</div>
                 <div class="panel" style="overflow-x: auto;">
-                    <?php 
-                    $stmt = $db->query("SELECT * FROM trades ORDER BY id DESC LIMIT 50");
-                    $trades = $stmt->fetchAll(PDO::FETCH_ASSOC);
-                    if (empty($trades)): 
-                    ?>
+                    <?php if (empty($_SESSION['trade_journal'])): ?>
                         <div style="text-align: center; color: var(--text-muted); padding: 20px;">No trades taken yet.</div>
                     <?php else: ?>
                         <table class="journal-table">
-                            <thead><tr><th>Time</th><th>Type</th><th>Entry</th><th>Amount</th><th>PnL</th><th>Status</th></tr></thead>
+                            <thead><tr><th>Time</th><th>Type</th><th>Price</th><th>Amount</th><th>PnL</th></tr></thead>
                             <tbody>
-                                <?php foreach ($trades as $log): ?>
+                                <?php foreach (array_reverse($_SESSION['trade_journal']) as $log): ?>
                                 <tr>
-                                    <td><?php echo date('H:i', strtotime($log['created_at'])); ?></td>
+                                    <td><?php echo $log['time']; ?></td>
                                     <td style="font-weight: bold;"><?php echo $log['type']; ?></td>
-                                    <td>$<?php echo number_format($log['entry_price'], 2); ?></td>
-                                    <td><?php echo number_format($log['amount_btc'], 6); ?></td>
+                                    <td>$<?php echo number_format($log['price'], 2); ?></td>
+                                    <td><?php echo number_format($log['amount'], 6); ?></td>
                                     <td class="<?php echo ($log['pnl'] >= 0) ? 'text-green' : 'text-red'; ?>"><?php echo ($log['pnl'] >= 0 ? '+' : '') . number_format($log['pnl'], 2); ?></td>
-                                    <td><?php echo $log['status']; ?></td>
                                 </tr>
                                 <?php endforeach; ?>
                             </tbody>
@@ -700,11 +491,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                             <span style="font-size: 11px; background: var(--accent-gold); color: #000; padding: 2px 8px; border-radius: 4px; font-weight: bold;">90% Payout</span>
                         </div>
                         
-                        <div id="binary-active-container" class="active-binary-container">
-                            <!-- Active trades will be injected here via JS -->
+                        <!-- FIXED: MULTIPLE ACTIVE BINARIES -->
+                        <div id="active-binaries-container">
+                            <?php if (!empty($_SESSION['active_binaries'])): ?>
+                                <?php foreach ($_SESSION['active_binaries'] as $id => $bin): ?>
+                                    <div class="active-binary-box" id="binary-box-<?php echo $id; ?>" data-id="<?php echo $id; ?>" data-entry="<?php echo $bin['entry_price']; ?>" data-stake="<?php echo $bin['stake']; ?>" data-direction="<?php echo $bin['direction']; ?>">
+                                        <div style="font-size: 11px; color: var(--text-muted); letter-spacing: 1px;">ACTIVE POSITION</div>
+                                        <div style="font-size: 16px; font-weight: bold; margin-top: 5px;">
+                                            <?php echo $bin['direction']; ?> @ $<?php echo number_format($bin['entry_price'], 2); ?>
+                                        </div>
+                                        <div class="live-pnl" id="binary-pnl-<?php echo $id; ?>">Cash Out: $0.00</div>
+                                        <div class="timer-display" id="binary-timer-<?php echo $id; ?>">00:00</div>
+                                        <button class="btn btn-gold" style="width:100%; padding: 10px; font-size: 14px; background: var(--accent-gold); color: black; font-weight: bold; margin-top: 5px;" onclick="cashOutBinary('<?php echo $id; ?>')">CASH OUT</button>
+                                    </div>
+                                <?php endforeach; ?>
+                            <?php endif; ?>
                         </div>
 
-                        <div id="binary-form-area" style="display: block;">
+                        <div id="binary-form-area">
                             <div class="binary-controls">
                                 <div class="binary-input-group">
                                     <label>Duration</label>
@@ -745,8 +549,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                         </div>
                         <div class="ai-details-box">
                             <div class="ai-stat-row"><span class="ai-stat-label">Confidence</span><span class="ai-stat-value" id="ai-confidence">--</span></div>
-                            <div class="ai-stat-row"><span class="ai-stat-label">RSI / MACD</span><span class="ai-stat-value" id="ai-indicators">-- / --</span></div>
-                            <div id="ai-reason" style="font-size: 11px; color: var(--text-muted); line-height: 1.4; margin-top: 5px;">*Waiting for multi-indicator confluence...</div>
+                            <div id="ai-reason" style="font-size: 11px; color: var(--text-muted); line-height: 1.4; margin-top: 5px;">*AI signals are based on live SMA and MACD crossovers.</div>
                         </div>
                     </div>
 
@@ -760,14 +563,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                             <div class="wallet-item"><span class="wallet-label">BTC Balance</span><div class="wallet-value" id="btc-balance"><?php echo number_format($_SESSION['btc_balance'], 6); ?></div></div>
                         </div>
 
-                        <a href="?toggle_mode=1" class="btn" style="background: <?php echo $isDemo ? 'var(--accent-gold)' : 'var(--bg-hover)'; ?>; color: <?php echo $isDemo ? '#000' : 'var(--text-main)'; ?>; border: 1px solid <?php echo $isDemo ? 'var(--accent-gold)' : 'var(--border-color)'; ?>; margin-bottom: 15px; text-decoration: none;">
-                            <i class="fas <?php echo $isDemo ? 'fa-flask' : 'fa-bolt'; ?>"></i> 
-                            Switch to <?php echo $isDemo ? 'LIVE' : 'DEMO'; ?> Account
-                        </a>
-
                         <div style="background: rgba(255,255,255,0.02); border: 1px solid var(--border-color); padding: 12px; border-radius: 8px; margin-bottom: 15px;">
                             <div style="display: flex; justify-content: space-between; margin-bottom: 5px;">
-                                <span class="wallet-label">Risk Allocation</span><span class="wallet-label text-blue" id="calculated-risk">1% = $0.00</span>
+                                <span class="wallet-label">Risk Allocation</span><span class="wallet-label text-blue" id="calculated-risk">1% = $132.50</span>
                             </div>
                             <input type="range" id="risk-slider" min="1" max="10" value="1" oninput="calculateRisk()">
                         </div>
@@ -786,12 +584,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         let currentPrice = 0;
         let chartData = []; 
         let currentTimeframe = '1m';
-        let activeBinaries = <?php echo json_encode(array_values($_SESSION['open_binary_trades'] ?? [])); ?>; 
+        let activeBinaries = <?php echo json_encode(array_values($_SESSION['active_binaries'] ?? [])); ?>; 
         let aiState = { signal: 'WAIT', status: 'SCANNING' };
         let currentView = '<?php echo $view; ?>';
         let currentPage = '<?php echo $page; ?>';
         let ws = null; 
         let isTabActive = true;
+        let drawTimeout = null; // FOR THROTTLING
 
         document.addEventListener('visibilitychange', function() {
             if (document.visibilityState === 'visible') {
@@ -800,7 +599,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                     loadInitialData(); 
                     setTimeout(runQuantAI, 1000); 
                 }
-            } else { isTabActive = false; }
+            } else {
+                isTabActive = false;
+            }
         });
 
         if (currentView === 'terminal' && currentPage !== 'ai_chat') {
@@ -836,71 +637,73 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                     }
                     connectWebSocket();
                     calculateRisk();
-                    renderActiveBinaries(); 
                 } catch (e) { console.error("Data Error:", e); }
             }
 
+            // THROTTLED DRAW CHART
             function drawChart() {
-                if (chartData.length === 0) return;
-                const rect = canvas.parentElement.getBoundingClientRect();
-                const width = rect.width - 70; const height = rect.height - 30; 
-                ctx.clearRect(0, 0, canvas.width, canvas.height);
-                const visibleData = chartData.slice(-50);
-                let minPrice = Infinity, maxPrice = -Infinity, maxVolume = 0;
-                visibleData.forEach(c => { if (c.low < minPrice) minPrice = c.low; if (c.high > maxPrice) maxPrice = c.high; if (c.volume > maxVolume) maxVolume = c.volume; });
-                const priceRange = maxPrice - minPrice || 1;
-                const padding = 20; const chartHeight = height - 60; const volumeHeight = 40; 
-                const candleWidth = Math.max(2, (width / visibleData.length) * 0.7);
-                const spacing = width / visibleData.length;
-                
-                ctx.strokeStyle = 'rgba(42, 46, 53, 0.5)'; ctx.lineWidth = 1;
-                for(let i=0; i<=4; i++) {
-                    let y = padding + (i * (chartHeight - padding*2) / 4);
-                    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke();
-                    ctx.fillStyle = '#8b95a5'; ctx.font = '10px JetBrains Mono';
-                    let priceVal = maxPrice - (i * priceRange / 4);
-                    ctx.fillText('$' + priceVal.toFixed(0), width + 8, y + 4);
-                }
-                
-                visibleData.forEach((candle, i) => {
-                    const x = (i * spacing) + (spacing / 2);
-                    const mapY = (price) => padding + ((maxPrice - price) / priceRange) * (chartHeight - padding*2);
-                    const openY = mapY(candle.open), closeY = mapY(candle.close);
-                    const highY = mapY(candle.high), lowY = mapY(candle.low);
-                    const isGreen = candle.close >= candle.open;
-                    const color = isGreen ? '#0ecb81' : '#f6465d';
-                    ctx.beginPath(); ctx.strokeStyle = color; ctx.lineWidth = 1; ctx.moveTo(x, highY); ctx.lineTo(x, lowY); ctx.stroke();
-                    ctx.fillStyle = color;
-                    const bodyHeight = Math.max(1, Math.abs(openY - closeY));
-                    ctx.fillRect(x - candleWidth/2, Math.min(openY, closeY), candleWidth, bodyHeight);
-                    const volHeight = (candle.volume / maxVolume) * volumeHeight;
-                    ctx.fillStyle = isGreen ? 'rgba(14, 203, 129, 0.3)' : 'rgba(246, 70, 93, 0.3)';
-                    ctx.fillRect(x - candleWidth/2, height - volHeight, candleWidth, volHeight);
-                });
-
-                // CURRENT PRICE LINE
-                const currentY = padding + ((maxPrice - currentPrice) / priceRange) * (chartHeight - padding*2);
-                ctx.beginPath(); ctx.setLineDash([5, 5]); ctx.strokeStyle = '#f3ba2f'; ctx.lineWidth = 1.5; ctx.moveTo(0, currentY); ctx.lineTo(width, currentY); ctx.stroke(); ctx.setLineDash([]);
-
-                // DRAW BINARY TRADE LINES
-                activeBinaries.forEach(trade => {
-                    if (trade.entry_price >= minPrice && trade.entry_price <= maxPrice) {
-                        const tradeY = padding + ((maxPrice - trade.entry_price) / priceRange) * (chartHeight - padding*2);
-                        ctx.beginPath(); 
-                        ctx.strokeStyle = trade.direction === 'CALL' ? '#0ecb81' : '#f6465d'; 
-                        ctx.lineWidth = 2; 
-                        ctx.moveTo(0, tradeY); 
-                        ctx.lineTo(width, tradeY); 
-                        ctx.stroke();
-                        
-                        // Add label
-                        ctx.fillStyle = trade.direction === 'CALL' ? '#0ecb81' : '#f6465d';
-                        ctx.fillRect(width - 60, tradeY - 8, 55, 16);
-                        ctx.fillStyle = '#fff';
-                        ctx.font = '10px Inter';
-                        ctx.fillText(trade.direction, width - 50, tradeY + 4);
+                if (drawTimeout) return;
+                drawTimeout = setTimeout(() => {
+                    drawTimeout = null;
+                    if (chartData.length === 0) return;
+                    
+                    const rect = canvas.parentElement.getBoundingClientRect();
+                    const width = rect.width - 70; const height = rect.height - 30; 
+                    ctx.clearRect(0, 0, canvas.width, canvas.height);
+                    const visibleData = chartData.slice(-50);
+                    let minPrice = Infinity, maxPrice = -Infinity, maxVolume = 0;
+                    visibleData.forEach(c => { if (c.low < minPrice) minPrice = c.low; if (c.high > maxPrice) maxPrice = c.high; if (c.volume > maxVolume) maxVolume = c.volume; });
+                    const priceRange = maxPrice - minPrice || 1;
+                    const padding = 20; const chartHeight = height - 60; const volumeHeight = 40; 
+                    const candleWidth = Math.max(2, (width / visibleData.length) * 0.7);
+                    const spacing = width / visibleData.length;
+                    
+                    ctx.strokeStyle = 'rgba(42, 46, 53, 0.5)'; ctx.lineWidth = 1;
+                    for(let i=0; i<=4; i++) {
+                        let y = padding + (i * (chartHeight - padding*2) / 4);
+                        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke();
+                        ctx.fillStyle = '#8b95a5'; ctx.font = '10px JetBrains Mono';
+                        let priceVal = maxPrice - (i * priceRange / 4);
+                        ctx.fillText('$' + priceVal.toFixed(0), width + 8, y + 4);
                     }
-                });
+                    visibleData.forEach((candle, i) => {
+                        const x = (i * spacing) + (spacing / 2);
+                        const mapY = (price) => padding + ((maxPrice - price) / priceRange) * (chartHeight - padding*2);
+                        const openY = mapY(candle.open), closeY = mapY(candle.close);
+                        const highY = mapY(candle.high), lowY = mapY(candle.low);
+                        const isGreen = candle.close >= candle.open;
+                        const color = isGreen ? '#0ecb81' : '#f6465d';
+                        ctx.beginPath(); ctx.strokeStyle = color; ctx.lineWidth = 1; ctx.moveTo(x, highY); ctx.lineTo(x, lowY); ctx.stroke();
+                        ctx.fillStyle = color;
+                        const bodyHeight = Math.max(1, Math.abs(openY - closeY));
+                        ctx.fillRect(x - candleWidth/2, Math.min(openY, closeY), candleWidth, bodyHeight);
+                        const volHeight = (candle.volume / maxVolume) * volumeHeight;
+                        ctx.fillStyle = isGreen ? 'rgba(14, 203, 129, 0.3)' : 'rgba(246, 70, 93, 0.3)';
+                        ctx.fillRect(x - candleWidth/2, height - volHeight, candleWidth, volHeight);
+                    });
+
+                    // FIXED: DRAW MULTIPLE ENTRY LINES
+                    activeBinaries.forEach(bin => {
+                        const entryY = padding + ((maxPrice - bin.entry_price) / priceRange) * (chartHeight - padding*2);
+                        if (entryY > padding && entryY < chartHeight - padding) {
+                            ctx.beginPath(); 
+                            ctx.setLineDash([4, 4]); 
+                            ctx.strokeStyle = bin.direction === 'CALL' ? 'rgba(14, 203, 129, 0.8)' : 'rgba(246, 70, 93, 0.8)'; 
+                            ctx.lineWidth = 1.5;
+                            ctx.moveTo(0, entryY); 
+                            ctx.lineTo(width, entryY); 
+                            ctx.stroke(); 
+                            ctx.setLineDash([]); 
+                            
+                            ctx.fillStyle = bin.direction === 'CALL' ? '#0ecb81' : '#f6465d';
+                            ctx.font = 'bold 9px Inter';
+                            ctx.fillText(bin.direction + ' @ $' + bin.entry_price.toFixed(0), 5, entryY - 5);
+                        }
+                    });
+
+                    const currentY = padding + ((maxPrice - currentPrice) / priceRange) * (chartHeight - padding*2);
+                    ctx.beginPath(); ctx.setLineDash([5, 5]); ctx.strokeStyle = '#f3ba2f'; ctx.moveTo(0, currentY); ctx.lineTo(width, currentY); ctx.stroke(); ctx.setLineDash([]); 
+                }, 250); // ONLY DRAW 4 TIMES A SECOND
             }
 
             function connectWebSocket() {
@@ -919,7 +722,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                             chartData[chartData.length - 1].high = Math.max(chartData[chartData.length - 1].high, price);
                             chartData[chartData.length - 1].low = Math.min(chartData[chartData.length - 1].low, price);
                             drawChart();
-                            updateBinariesPnL(price);
+                            updateBinaryPnL(price);
                         }
                     }
                 };
@@ -949,60 +752,36 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                     if (data.status === 'CONFIRMED') { badge.className = 'ai-score-badge bg-green'; }
                     else if (data.status === 'SETUP') { badge.className = 'ai-score-badge text-gold'; }
                     else { badge.className = 'ai-score-badge text-muted'; }
-                    
                     const signalEl = document.getElementById('ai-signal');
                     signalEl.innerText = data.signal;
-                    signalEl.className = data.signal === 'CALL' ? 'ai-signal-text text-green' : (data.signal === 'PUT' ? 'ai-signal-text text-red' : 'ai-signal-text text-blue');
-                    
+                    signalEl.className = data.signal === 'BUY' ? 'ai-signal-text text-green' : (data.signal === 'SELL' ? 'ai-signal-text text-red' : 'ai-signal-text text-blue');
                     document.getElementById('ai-subtext').innerText = data.reason;
                     document.getElementById('ai-confidence').innerText = `${data.confidence}%`;
-                    document.getElementById('ai-indicators').innerText = `RSI: ${data.rsi} | MACD: ${data.macd}`;
-                    
-                    if(data.status !== 'WAIT') { document.getElementById('ai-reason').innerHTML = `Risk/Reward: 1:${data.rr}<br>SL: $${data.sl} | TP: $${data.tp2}`; } 
+                    if(data.status !== 'WAIT') { document.getElementById('ai-reason').innerHTML = `Risk/Reward: 1:${data.rr}<br>SL: $${data.sl} | TP: $${data.tp2}`; } else { document.getElementById('ai-reason').innerText = data.reason; }
                 } catch (e) { console.error("AI Error:", e); }
             }
 
-            // MULTI-BINARY RENDER
-            function renderActiveBinaries() {
-                const container = document.getElementById('binary-active-container');
-                container.innerHTML = '';
-                activeBinaries.forEach(trade => {
-                    const pnlClass = 'text-muted';
-                    container.innerHTML += `
-                        <div class="active-binary-box" id="trade-box-${trade.id}">
-                            <div class="active-info">
-                                <div class="active-dir ${trade.direction === 'CALL' ? 'text-green' : 'text-red'}">${trade.direction} @ $${trade.entry_price}</div>
-                                <div class="active-pnl ${pnlClass}" id="pnl-${trade.id}">Cash Out: $${trade.stake}</div>
-                            </div>
-                            <div style="text-align:center">
-                                <div class="active-timer" id="timer-${trade.id}">00:00</div>
-                                <button class="btn-cashout-sm" onclick="cashOutBinary('${trade.id}')">CASH OUT</button>
-                            </div>
-                        </div>
-                    `;
-                });
-                startBinaryTimers();
-            }
-
-            window.updateBinariesPnL = function(price) {
-                activeBinaries.forEach(trade => {
-                    const pnlEl = document.getElementById(`pnl-${trade.id}`);
+            // FIXED: MULTI-TRADE PNL
+            window.updateBinaryPnL = function(price) {
+                if (activeBinaries.length === 0) return;
+                activeBinaries.forEach(bin => {
+                    const pnlEl = document.getElementById('binary-pnl-' + bin.id);
                     if (!pnlEl) return;
                     
-                    let isWinning = (trade.direction === 'CALL' && price > trade.entry_price) || (trade.direction === 'PUT' && price < trade.entry_price);
-                    let priceDiffPercent = ((price - trade.entry_price) / trade.entry_price) * 100;
-                    if (trade.direction === 'PUT') { priceDiffPercent = -priceDiffPercent; }
+                    let isWinning = (bin.direction === 'CALL' && price > bin.entry_price) || (bin.direction === 'PUT' && price < bin.entry_price);
+                    let priceDiffPercent = ((price - bin.entry_price) / bin.entry_price) * 100;
+                    if (bin.direction === 'PUT') { priceDiffPercent = -priceDiffPercent; }
                     
                     let profit = 0;
                     if (isWinning) {
-                        profit = (trade.stake * 0.9) + (trade.stake * (Math.abs(priceDiffPercent) * 100)); 
+                        profit = (bin.stake * 0.9) + (bin.stake * (Math.abs(priceDiffPercent) * 100)); 
                         pnlEl.innerText = `Cash Out: +$${profit.toFixed(2)}`;
-                        pnlEl.className = 'active-pnl text-green';
+                        pnlEl.className = 'live-pnl text-green';
                     } else {
-                        profit = (trade.stake * -1) + (trade.stake * (Math.abs(priceDiffPercent) * 100));
-                        if (profit < (trade.stake * -1)) profit = trade.stake * -1;
-                        pnlEl.innerText = `Cash Out: $${(trade.stake + profit).toFixed(2)}`;
-                        pnlEl.className = 'active-pnl text-red';
+                        profit = (bin.stake * -1) + (bin.stake * (Math.abs(priceDiffPercent) * 100));
+                        if (profit < (bin.stake * -1)) profit = bin.stake * -1;
+                        pnlEl.innerText = `Cash Out: -$${Math.abs(profit).toFixed(2)}`;
+                        pnlEl.className = 'live-pnl text-red';
                     }
                 });
             }
@@ -1014,67 +793,72 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 formData.append('action', action); formData.append('current_price', currentPrice);
                 formData.append('duration', duration); formData.append('stake', stake);
                 formData.append('ajax', '1');
-                fetch('trading.php', { method: 'POST', body: formData })
-                .then(res => res.json()).then(data => { 
-                    if (data.success) window.location.reload(); 
-                    else alert(data.message); 
-                });
+                fetch('index.php', { method: 'POST', body: formData })
+                .then(res => res.json()).then(data => { if (data.success) window.location.reload(); else alert(data.message); });
             }
 
             window.cashOutBinary = function(tradeId) {
-                const pnlEl = document.getElementById(`pnl-${tradeId}`);
-                if (!pnlEl) return;
-                const pnlText = pnlEl.innerText;
-                const match = pnlText.match(/\$([0-9.]+)/);
+                const pnlText = document.getElementById('binary-pnl-' + tradeId).innerText;
+                const match = pnlText.match(/([+-])\$([0-9.]+)/);
                 if (!match) return alert("Calculating...");
+                const sign = match[1];
+                const value = parseFloat(match[2]);
+                const profit = sign === '+' ? value : -value;
                 
-                const locked_payout = parseFloat(match[1]);
+                // Find the specific trade to get its stake
+                const trade = activeBinaries.find(b => b.id === tradeId);
+                const locked_payout = trade.stake + profit;
+
                 const formData = new FormData();
                 formData.append('action', 'cash_out_binary');
-                formData.append('trade_id', tradeId);
                 formData.append('current_price', currentPrice);
                 formData.append('locked_payout', locked_payout);
+                formData.append('trade_id', tradeId);
                 formData.append('ajax', '1');
-                fetch('trading.php', { method: 'POST', body: formData })
+                fetch('index.php', { method: 'POST', body: formData })
                 .then(res => res.json()).then(data => { alert(data.message); window.location.reload(); });
             }
 
+            // FIXED: MULTI-TIMERS
             function startBinaryTimers() {
+                if (activeBinaries.length === 0) return;
                 setInterval(() => {
-                    activeBinaries.forEach(trade => {
-                        const timerEl = document.getElementById(`timer-${trade.id}`);
-                        if (timerEl) {
-                            const now = new Date().getTime(); 
-                            const expiry = trade.expiry * 1000;
-                            const distance = expiry - now;
-                            
-                            if (distance < 0) { 
-                                timerEl.innerText = "SETTLING..."; 
-                                resolveBinary(trade.id); 
-                            } else {
-                                const minutes = Math.floor((distance % (1000 * 60 * 60)) / (1000 * 60));
-                                const seconds = Math.floor((distance % (1000 * 60)) / 1000);
-                                timerEl.innerText = `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
-                            }
+                    const now = new Date().getTime();
+                    activeBinaries.forEach(bin => {
+                        const timerEl = document.getElementById('binary-timer-' + bin.id);
+                        if (!timerEl) return;
+                        
+                        const expiry = bin.expiry * 1000;
+                        const distance = expiry - now;
+                        
+                        if (distance < 0) { 
+                            timerEl.innerText = "SETTLING..."; 
+                            resolveBinary(bin.id); 
+                            return; 
+                        }
+                        
+                        const hours = Math.floor((distance % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
+                        const minutes = Math.floor((distance % (1000 * 60 * 60)) / (1000 * 60));
+                        const seconds = Math.floor((distance % (1000 * 60)) / 1000);
+                        
+                        if (hours > 0) {
+                            timerEl.innerText = `${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
+                        } else {
+                            timerEl.innerText = `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
                         }
                     });
+                    if (currentPrice > 0) updateBinaryPnL(currentPrice);
                 }, 1000);
             }
+            if (activeBinaries.length > 0) startBinaryTimers();
 
             function resolveBinary(tradeId) {
-                if (!activeBinaries.find(t => t.id === tradeId)) return;
-                // Remove locally so it doesn't spam the server
-                activeBinaries = activeBinaries.filter(t => t.id !== tradeId);
-                
                 const formData = new FormData();
                 formData.append('action', 'resolve_binary'); 
-                formData.append('trade_id', tradeId);
                 formData.append('current_price', currentPrice); 
+                formData.append('trade_id', tradeId);
                 formData.append('ajax', '1');
-                fetch('trading.php', { method: 'POST', body: formData }).then(res => res.json()).then(data => { 
-                    alert(data.message); 
-                    window.location.reload(); 
-                });
+                fetch('index.php', { method: 'POST', body: formData }).then(res => res.json()).then(data => { alert(data.message); window.location.reload(); });
             }
 
             function calculateRisk() {
@@ -1088,15 +872,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 const formData = new FormData();
                 formData.append('action', action); formData.append('current_price', currentPrice);
                 formData.append('amount', document.getElementById('calculated-risk').innerText.split('$')[1]); formData.append('ajax', '1');
-                fetch('trading.php', { method: 'POST', body: formData }).then(res => res.json()).then(data => {
+                fetch('index.php', { method: 'POST', body: formData }).then(res => res.json()).then(data => {
                     if (data.success) alert(data.message), window.location.reload(); else alert(data.message);
                 });
             }
             
-            resizeCanvas(); loadInitialData(); setInterval(runQuantAI, 10000); setTimeout(runQuantAI, 1000);
+            resizeCanvas(); loadInitialData(); setInterval(runQuantAI, 5000); setTimeout(runQuantAI, 1000);
         }
 
-        // CHAT LOGIC
+        // CHAT LOGIC (Vision AI)
         let selectedImageBase64 = "";
         window.handleImageUpload = function(event) {
             const file = event.target.files[0]; if (!file) return;
@@ -1131,7 +915,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             const formData = new FormData();
             formData.append('action', 'chat'); formData.append('message', msg); formData.append('timeframe', currentTimeframe);
             if (selectedImageBase64) { formData.append('image_data', selectedImageBase64); }
-            fetch('trading.php', { method: 'POST', body: formData }).then(res => res.json()).then(data => {
+            fetch('index.php', { method: 'POST', body: formData }).then(res => res.json()).then(data => {
                 const tempElement = document.getElementById(tempId);
                 if (tempElement) tempElement.remove();
                 let formattedReply = data.reply.replace(/\*\*(.*?)\*\*/g, '<b>$1</b>');
