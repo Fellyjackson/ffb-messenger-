@@ -6,10 +6,20 @@ $envFile = __DIR__ . '/.env';
 if (file_exists($envFile)) {
     $lines = file($envFile, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
     foreach ($lines as $line) {
-        if (strpos(trim($line), '#') === 0) continue;
+        $line = trim($line);
+        if ($line === '' || strpos($line, '#') === 0) continue;
         if (strpos($line, '=') === false) continue;
         list($name, $value) = explode('=', $line, 2);
-        $_ENV[trim($name)] = trim($value);
+        $name = trim($name);
+        $value = trim($value);
+        // Strip quotes if the user accidentally added them
+        if (strlen($value) >= 2) {
+            $first = $value[0]; $last = $value[strlen($value)-1];
+            if (($first === '"' && $last === '"') || ($first === "'" && $last === "'")) {
+                $value = substr($value, 1, -1);
+            }
+        }
+        $_ENV[$name] = $value;
     }
 }
 
@@ -25,7 +35,12 @@ if (isset($_GET['reset'])) {
 // === MODE SWITCHER LOGIC ===
 if (isset($_GET['toggle_mode'])) {
     $_SESSION['is_demo'] = !($_SESSION['is_demo'] ?? true);
-    $_SESSION['last_balance_fetch'] = 0; // Force immediate balance refresh
+    $_SESSION['last_balance_fetch'] = 0; 
+    
+    // CRITICAL FIX: Wipe balances instantly so Demo $10k doesn't bleed into Live
+    $_SESSION['usd_balance'] = 0.00; 
+    $_SESSION['btc_balance'] = 0.00000000;
+    
     header("Location: index.php");
     exit;
 }
@@ -76,7 +91,7 @@ $page = $_GET['page'] ?? '';
 $isDemo = $_SESSION['is_demo'];
 
 // ==========================================
-// 3. BYBIT BALANCE FETCHER (SIMULATED / LIVE)
+// 3. BYBIT BALANCE FETCHER (FIXED V5 SIGNATURE)
 // ==========================================
 function getBybitBalance($isDemo) {
     if ($isDemo) {
@@ -85,34 +100,49 @@ function getBybitBalance($isDemo) {
 
     $apiKey = $_ENV['BYBIT_API_KEY'] ?? '';
     $apiSecret = $_ENV['BYBIT_SECRET_KEY'] ?? '';
-    if (empty($apiKey) || empty($apiSecret)) return null;
+    
+    if (empty($apiKey) || empty($apiSecret)) {
+        error_log("BYBIT ERROR: API Keys are missing from .env");
+        return null;
+    }
 
-    $baseUrl = "https://api.bybit.com";
-    $timeCh = curl_init($baseUrl . "/v5/market/time");
+    // 1. Get Bybit server time
+    $timeCh = curl_init("https://api.bybit.com/v5/market/time");
     curl_setopt($timeCh, CURLOPT_RETURNTRANSFER, true);
+    curl_setopt($timeCh, CURLOPT_TIMEOUT, 10);
     $timeResponse = curl_exec($timeCh);
     curl_close($timeCh);
     $timeResult = json_decode($timeResponse, true);
     $timestamp = isset($timeResult['time']) ? $timeResult['time'] : round(microtime(true) * 1000);
     
-    $recvWindow = "5000";
-    $endpoint = $baseUrl . "/v5/account/wallet-balance?accountType=UNIFIED";
-    $signatureStr = $timestamp . $apiKey . $recvWindow;
+    $recvWindow = "20000"; // Generous window to prevent clock drift errors
+    
+    // 2. FIXED: Bybit V5 requires the query string in the signature for GET requests
+    $queryString = "accountType=UNIFIED";
+    $signatureStr = $timestamp . $apiKey . $recvWindow . $queryString;
     $signature = hash_hmac('sha256', $signatureStr, $apiSecret);
 
+    // 3. Request
+    $endpoint = "https://api.bybit.com/v5/account/wallet-balance?" . $queryString;
     $ch = curl_init($endpoint);
     curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+    curl_setopt($ch, CURLOPT_TIMEOUT, 10);
     curl_setopt($ch, CURLOPT_HTTPHEADER, [
-        'X-BAPI-API-KEY: ' . $apiKey, 'X-BAPI-SIGN: ' . $signature,
-        'X-BAPI-TIMESTAMP: ' . $timestamp, 'X-BAPI-RECV-WINDOW: ' . $recvWindow,
+        'X-BAPI-API-KEY: ' . $apiKey, 
+        'X-BAPI-SIGN: ' . $signature,
+        'X-BAPI-TIMESTAMP: ' . $timestamp, 
+        'X-BAPI-RECV-WINDOW: ' . $recvWindow,
+        'X-BAPI-SIGN-TYPE: 2', // FIXED: Required for V5 SHA256 signature
         'Content-Type: application/json'
     ]);
     $response = curl_exec($ch);
     curl_close($ch);
     $result = json_decode($response, true);
 
-    $usd = 0.00; $btc = 0.00000000;
+    // 4. Parse the response
     if (isset($result['retCode']) && $result['retCode'] === 0) {
+        $usd = 0.00; 
+        $btc = 0.00000000;
         $coins = $result['result']['list'][0]['coin'] ?? [];
         foreach ($coins as $coin) {
             if ($coin['coin'] === 'USDT') { $usd = floatval($coin['walletBalance']); }
@@ -120,17 +150,27 @@ function getBybitBalance($isDemo) {
         }
         return ['usd' => $usd, 'btc' => $btc];
     }
+    
+    // Log the exact error so you can see it in your server logs if it fails
+    error_log("BYBIT API ERROR: " . print_r($result, true));
     return null;
 }
 
 // Fetch balance every 15 seconds
 if (time() - $_SESSION['last_balance_fetch'] > 15) {
     $liveBal = getBybitBalance($isDemo);
+    
     if ($liveBal !== null) {
         $_SESSION['usd_balance'] = $liveBal['usd'];
         $_SESSION['btc_balance'] = $liveBal['btc'];
-        $_SESSION['last_balance_fetch'] = time();
+    } else {
+        // FIXED: If LIVE API fails, DO NOT keep the $10k demo balance. Drop to 0.
+        if (!$isDemo) {
+            $_SESSION['usd_balance'] = 0.00;
+            $_SESSION['btc_balance'] = 0.00000000;
+        }
     }
+    $_SESSION['last_balance_fetch'] = time();
 }
 
 // ==========================================
@@ -139,10 +179,8 @@ if (time() - $_SESSION['last_balance_fetch'] > 15) {
 class FFB_Quant_Engine {
     private function getKlines($interval, $limit = 100) {
         $ch = curl_init("https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval={$interval}&limit={$limit}");
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_USERAGENT, 'Mozilla/5.0');
-        $response = curl_exec($ch);
-        curl_close($ch);
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true); curl_setopt($ch, CURLOPT_USERAGENT, 'Mozilla/5.0');
+        $response = curl_exec($ch); curl_close($ch);
         return json_decode($response, true);
     }
     private function calculateEMA($prices, $period) {
@@ -262,7 +300,7 @@ function executeBybitLiveTrade($side, $qty, $price, $isDemo) {
     $timeResult = json_decode($timeResponse, true);
     $timestamp = isset($timeResult['time']) ? $timeResult['time'] : round(microtime(true) * 1000);
     
-    $recvWindow = "5000"; $endpoint = "https://api.bybit.com/v5/order/create";
+    $recvWindow = "20000"; $endpoint = "https://api.bybit.com/v5/order/create";
     $qtyString = number_format((float)$qty, 6, '.', '');
     $params = ["category" => "spot", "symbol" => "BTCUSDT", "side" => strtoupper($side), "orderType" => "Market", "qty" => $qtyString];
     $paramStr = json_encode($params);
@@ -271,7 +309,14 @@ function executeBybitLiveTrade($side, $qty, $price, $isDemo) {
     
     $ch = curl_init($endpoint);
     curl_setopt($ch, CURLOPT_RETURNTRANSFER, true); curl_setopt($ch, CURLOPT_POST, true); curl_setopt($ch, CURLOPT_POSTFIELDS, $paramStr);
-    curl_setopt($ch, CURLOPT_HTTPHEADER, ['X-BAPI-API-KEY: ' . $apiKey, 'X-BAPI-SIGN: ' . $signature, 'X-BAPI-TIMESTAMP: ' . $timestamp, 'X-BAPI-RECV-WINDOW: ' . $recvWindow, 'Content-Type: application/json']);
+    curl_setopt($ch, CURLOPT_HTTPHEADER, [
+        'X-BAPI-API-KEY: ' . $apiKey, 
+        'X-BAPI-SIGN: ' . $signature, 
+        'X-BAPI-TIMESTAMP: ' . $timestamp, 
+        'X-BAPI-RECV-WINDOW: ' . $recvWindow, 
+        'X-BAPI-SIGN-TYPE: 2', 
+        'Content-Type: application/json'
+    ]);
     $response = curl_exec($ch); curl_close($ch); $result = json_decode($response, true);
     
     if (isset($result['retCode']) && $result['retCode'] === 0) return ["success" => true, "message" => "LIVE EXECUTED! ID: " . $result['result']['orderId']];
