@@ -35,7 +35,7 @@ if (isset($_GET['toggle_mode'])) {
     $_SESSION['last_balance_fetch'] = 0; 
     $_SESSION['usd_balance'] = 0.00; 
     $_SESSION['btc_balance'] = 0.00000000;
-    $_SESSION['demo_balance_set'] = false
+    $_SESSION['demo_balance_set'] = false; // Fixed missing semicolon here
     header("Location: index.php");
     exit;
 }
@@ -63,7 +63,7 @@ if (!isset($_SESSION['usd_balance'])) {
     $_SESSION['btc_balance'] = 0.00000000;
     $_SESSION['demo_balance_set'] = false;
     $_SESSION['open_trade'] = null;
-    $_SESSION['open_binaries'] = []; // Array for multiple binaries
+    $_SESSION['open_binaries'] = []; 
     $_SESSION['chat_history'] = [];
     $_SESSION['last_balance_fetch'] = 0;
     $_SESSION['is_demo'] = true; 
@@ -88,20 +88,18 @@ $isDemo = $_SESSION['is_demo'];
 
 // ==========================================
 // 3. BYBIT BALANCE FETCHER
-// ========================================== // 
- function getBybitBalance($isDemo) {
+// ==========================================
+function getBybitBalance($isDemo) {
     // If we are in DEMO mode, do not touch the Bybit API at all.
     if ($isDemo) {
-        // If the demo balance hasn't been initialized, give it $10k
-        if (!isset($_SESSION['demo_balance_set'])) {
+        if (!isset($_SESSION['demo_balance_set']) || $_SESSION['demo_balance_set'] === false) {
             $_SESSION['demo_balance_set'] = true;
             return ['usd' => 10000.00, 'btc' => 0.00000000];
         }
-        // Otherwise, just return the current demo session balance
         return ['usd' => $_SESSION['usd_balance'], 'btc' => $_SESSION['btc_balance']];
     }
 
-    // LIVE MODE LOGIC (Only runs if $isDemo is false)
+    // LIVE MODE LOGIC
     $apiKey = $_ENV['BYBIT_API_KEY'] ?? '';
     $apiSecret = $_ENV['BYBIT_SECRET_KEY'] ?? '';
     
@@ -140,22 +138,6 @@ $isDemo = $_SESSION['is_demo'];
     }
     return null;
 }
-
-    $apiKey = $_ENV['BYBIT_API_KEY'] ?? '';
-    $apiSecret = $_ENV['BYBIT_SECRET_KEY'] ?? '';
-    
-    if (empty($apiKey) || empty($apiSecret)) return null;
-
-    $timeCh = curl_init("https://api.bybit.com/v5/market/time");
-    curl_setopt($timeCh, CURLOPT_RETURNTRANSFER, true); curl_setopt($timeCh, CURLOPT_TIMEOUT, 10);
-    $timeResponse = curl_exec($timeCh); curl_close($timeCh);
-    $timeResult = json_decode($timeResponse, true);
-    $timestamp = isset($timeResult['time']) ? $timeResult['time'] : round(microtime(true) * 1000);
-    
-    $recvWindow = "20000"; 
-    $queryString = "accountType=UNIFIED";
-    $signatureStr = $timestamp . $apiKey . $recvWindow . $queryString;
-    $signature = hash_hmac('s
 
 if (time() - $_SESSION['last_balance_fetch'] > 15) {
     $liveBal = getBybitBalance($isDemo);
@@ -247,7 +229,6 @@ class FFB_Quant_Engine {
 
         $signal = "WAIT"; $status = "SCANNING"; $confidence = 50; $reason = "Analyzing..."; $sl = 0; $tp1 = 0; $tp2 = 0; $rr = 0;
 
-        // ADVANCED LOGIC: Requires Price, RSI, StochRSI, and BB to align
         if ($trend1m === 'BULL' && $trend5m === 'BULL' && $ms['trend'] === 'BULLISH') {
             if ($rsi > 40 && $rsi < 70 && $stochRSI < 80 && $currentPrice > $bb['sma']) {
                 $signal = "BUY"; $confidence = 80 + ($volumeSpike ? 15 : 0); 
@@ -396,7 +377,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             executeBybitLiveTrade($direction === 'CALL' ? 'Buy' : 'Sell', $stake / $current_price, $current_price, $isDemo);
             $_SESSION['usd_balance'] -= $stake;
             
-            // Allow multiple binaries
             $newBinary = [
                 'id' => uniqid(),
                 'direction' => $direction, 
@@ -416,7 +396,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 $profit = $locked_payout - $bet['stake'];
                 $_SESSION['usd_balance'] += $locked_payout; 
                 unset($_SESSION['open_binaries'][$index]);
-                $_SESSION['open_binaries'] = array_values($_SESSION['open_binaries']); // reindex
+                $_SESSION['open_binaries'] = array_values($_SESSION['open_binaries']); 
                 $message = "Cashed Out! Added $" . number_format($locked_payout, 2) . " to balance."; $messageType = "success";
                 break;
             }
