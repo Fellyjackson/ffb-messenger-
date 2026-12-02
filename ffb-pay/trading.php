@@ -217,6 +217,74 @@ if (isset($_GET['action']) && $_GET['action'] === 'analyze') {
 }
 
 // ==========================================
+// 6. GROQ CHAT (PROFESSOR FELIX)
+// ==========================================
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'chat') {
+    $userMessage = trim($_POST['message']);
+    $currentTf = $_POST['timeframe'] ?? '1m'; 
+    $imageData = $_POST['image_data'] ?? ''; 
+    $apiKey = $_ENV['GROQ_API_KEY'] ?? '';
+    
+    if (empty($apiKey)) { 
+        echo json_encode(["reply" => "Mr. Felix, please add your Groq API key to the .env file."]); 
+        exit; 
+    }
+    
+    $userContent = [];
+    if (!empty($userMessage)) { 
+        $userContent[] = ["type" => "text", "text" => $userMessage]; 
+    } else if (empty($imageData)) { 
+        $userContent[] = ["type" => "text", "text" => "Analyze this chart."]; 
+    }
+    
+    if (!empty($imageData)) { 
+        $userContent[] = ["type" => "image_url", "image_url" => ["url" => $imageData]]; 
+    }
+    
+    $_SESSION['chat_history'][] = ["role" => "user", "content" => $userMessage ?: "[Image Uploaded]"];
+    
+    $systemPrompt = "You are Professor Felix, an expert crypto trading tutor and senior software engineer. Address the user as Mr. Felix. Keep answers concise. IMPORTANT: Do not use markdown bold (**) or markdown headers (#) in your responses. Use plain text with line breaks only. The user is currently looking at the {$currentTf} chart timeframe.";
+    
+    // Use vision model if image is uploaded
+    $model = !empty($imageData) ? "qwen/qwen3.8-27b" : "openai/gpt-oss-20b";
+    $messages = [["role" => "system", "content" => $systemPrompt]];
+    
+    foreach (array_slice($_SESSION['chat_history'], -5) as $hist) { 
+        if($hist['content'] !== "[Image Uploaded]") $messages[] = $hist; 
+    }
+    $messages[] = ["role" => "user", "content" => $userContent];
+    
+    $data = [ 
+        "model" => $model, 
+        "messages" => $messages, 
+        "temperature" => 0.7, 
+        "max_tokens" => 900 
+    ];
+    
+    $ch = curl_init("https://api.groq.com/openai/v1/chat/completions");
+    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true); 
+    curl_setopt($ch, CURLOPT_POST, true); 
+    curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($data));
+    curl_setopt($ch, CURLOPT_HTTPHEADER, [
+        'Content-Type: application/json', 
+        'Authorization: Bearer ' . $apiKey
+    ]);
+    
+    $response = curl_exec($ch); 
+    curl_close($ch);
+    $result = json_decode($response, true);
+    
+    if (isset($result['choices'][0]['message']['content'])) {
+        $aiReply = $result['choices'][0]['message']['content'];
+        $_SESSION['chat_history'][] = ["role" => "assistant", "content" => $aiReply];
+        echo json_encode(["reply" => $aiReply]);
+    } else { 
+        echo json_encode(["reply" => "Error from Groq: " . ($result['error']['message'] ?? 'Unknown error.')]); 
+    }
+    exit;
+}
+
+// ==========================================
 // 6. TRADING LOGIC (SIMULATED FOR DEMO)
 // ==========================================
 function executeTrade($side, $qty, $price, $isDemo) {
