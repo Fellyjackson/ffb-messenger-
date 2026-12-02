@@ -78,9 +78,12 @@ $isDemo = $_SESSION['is_demo'];
 // 3. BYBIT BALANCE FETCHER (SIMULATED FOR DEMO)
 // ==========================================
 function getBybitBalance($isDemo) {
-    // IF DEMO: Return fake money instantly (No API needed)
+    // IF DEMO: Only give the starting money if the balance is currently 0
     if ($isDemo) {
-        return ['usd' => 10000.00, 'btc' => 0.00000000];
+        if ($_SESSION['usd_balance'] == 0) {
+            return ['usd' => 10000.00, 'btc' => 0.00000000];
+        }
+        return null; // Do nothing, let the session keep the won money
     }
 
     // IF LIVE: Talk to Bybit
