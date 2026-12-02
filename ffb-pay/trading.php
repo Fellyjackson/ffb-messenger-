@@ -35,6 +35,7 @@ if (isset($_GET['toggle_mode'])) {
     $_SESSION['last_balance_fetch'] = 0; 
     $_SESSION['usd_balance'] = 0.00; 
     $_SESSION['btc_balance'] = 0.00000000;
+    $_SESSION['demo_balance_set'] = false
     header("Location: index.php");
     exit;
 }
@@ -60,6 +61,7 @@ $db->exec("CREATE TABLE IF NOT EXISTS trades (
 if (!isset($_SESSION['usd_balance'])) {
     $_SESSION['usd_balance'] = 0.00; 
     $_SESSION['btc_balance'] = 0.00000000;
+    $_SESSION['demo_balance_set'] = false;
     $_SESSION['open_trade'] = null;
     $_SESSION['open_binaries'] = []; // Array for multiple binaries
     $_SESSION['chat_history'] = [];
@@ -86,16 +88,20 @@ $isDemo = $_SESSION['is_demo'];
 
 // ==========================================
 // 3. BYBIT BALANCE FETCHER
-// ==========================================
-function getBybitBalance($isDemo) {
+// ========================================== // 
+ function getBybitBalance($isDemo) {
+    // If we are in DEMO mode, do not touch the Bybit API at all.
     if ($isDemo) {
+        // If the demo balance hasn't been initialized, give it $10k
         if (!isset($_SESSION['demo_balance_set'])) {
             $_SESSION['demo_balance_set'] = true;
             return ['usd' => 10000.00, 'btc' => 0.00000000];
         }
+        // Otherwise, just return the current demo session balance
         return ['usd' => $_SESSION['usd_balance'], 'btc' => $_SESSION['btc_balance']];
     }
 
+    // LIVE MODE LOGIC (Only runs if $isDemo is false)
     $apiKey = $_ENV['BYBIT_API_KEY'] ?? '';
     $apiSecret = $_ENV['BYBIT_SECRET_KEY'] ?? '';
     
@@ -134,6 +140,22 @@ function getBybitBalance($isDemo) {
     }
     return null;
 }
+
+    $apiKey = $_ENV['BYBIT_API_KEY'] ?? '';
+    $apiSecret = $_ENV['BYBIT_SECRET_KEY'] ?? '';
+    
+    if (empty($apiKey) || empty($apiSecret)) return null;
+
+    $timeCh = curl_init("https://api.bybit.com/v5/market/time");
+    curl_setopt($timeCh, CURLOPT_RETURNTRANSFER, true); curl_setopt($timeCh, CURLOPT_TIMEOUT, 10);
+    $timeResponse = curl_exec($timeCh); curl_close($timeCh);
+    $timeResult = json_decode($timeResponse, true);
+    $timestamp = isset($timeResult['time']) ? $timeResult['time'] : round(microtime(true) * 1000);
+    
+    $recvWindow = "20000"; 
+    $queryString = "accountType=UNIFIED";
+    $signatureStr = $timestamp . $apiKey . $recvWindow . $queryString;
+    $signature = hash_hmac('s
 
 if (time() - $_SESSION['last_balance_fetch'] > 15) {
     $liveBal = getBybitBalance($isDemo);
