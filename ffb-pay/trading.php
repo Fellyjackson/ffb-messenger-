@@ -971,12 +971,42 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                         const price = parseFloat(data.data[0].p);
                         currentPrice = price;
                         updatePriceUI(price);
+                        
                         if (chartData.length > 0) {
-                            chartData[chartData.length - 1].close = price;
-                            chartData[chartData.length - 1].high = Math.max(chartData[chartData.length - 1].high, price);
-                            chartData[chartData.length - 1].low = Math.min(chartData[chartData.length - 1].low, price);
+                            const lastCandle = chartData[chartData.length - 1];
+                            
+                            // Figure out how long a single candle lasts in milliseconds
+                            let tfMs = 60000; // default 1m
+                            if (currentTimeframe === '5m') tfMs = 300000;
+                            else if (currentTimeframe === '15m') tfMs = 900000;
+                            else if (currentTimeframe === '30m') tfMs = 1800000;
+                            else if (currentTimeframe === '1h') tfMs = 3600000;
+                            else if (currentTimeframe === '4h') tfMs = 14400000;
+                            else if (currentTimeframe === '1d') tfMs = 86400000;
+
+                            const now = Date.now();
+
+                            // IF THE TIME HAS PASSED -> CREATE A NEW CANDLE
+                            if (now >= lastCandle.time + tfMs) {
+                                chartData.push({
+                                    time: lastCandle.time + tfMs,
+                                    open: price,
+                                    high: price,
+                                    low: price,
+                                    close: price,
+                                    volume: 0
+                                });
+                                // Keep the chart from growing too large
+                                if (chartData.length > 100) chartData.shift();
+                            } else {
+                                // OTHERWISE -> UPDATE THE CURRENT CANDLE
+                                lastCandle.close = price;
+                                lastCandle.high = Math.max(lastCandle.high, price);
+                                lastCandle.low = Math.min(lastCandle.low, price);
+                            }
+                            
                             drawChart();
-                            updateAllBinaryPnL(price);
+                            updateBinaryPnL(price);
                         }
                     }
                 };
