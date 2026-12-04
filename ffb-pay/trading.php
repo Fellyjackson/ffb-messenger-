@@ -285,7 +285,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 }
 
 // ==========================================
-// 6. TRADING LOGIC (SIMULATED FOR DEMO)
+// 7. TRADING LOGIC (SIMULATED FOR DEMO)
 // ==========================================
 function executeTrade($side, $qty, $price, $isDemo) {
     // IF DEMO: Just pretend it worked. No API call.
@@ -365,6 +365,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             $message = "Cashed Out! Added $" . number_format($locked_payout, 2) . " to balance."; $messageType = "success";
         }
     }
+    // NEW: Force cancel binary (For multiple trades)
+    elseif ($action === 'cancel_binary') {
+        if ($_SESSION['open_binary'] !== null) {
+            $bet = $_SESSION['open_binary']; 
+            $_SESSION['usd_balance'] += $bet['stake']; // Refund stake
+            $_SESSION['open_binary'] = null;
+            $message = "Binary trade cancelled. Stake refunded."; $messageType = "success";
+        }
+    }
     elseif ($action === 'resolve_binary') {
         if ($_SESSION['open_binary'] !== null) {
             $bet = $_SESSION['open_binary'];
@@ -390,7 +399,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <style>
-        /* (CSS styles are identical to your last working version) */
         :root { 
             --bg-base: #060709; --bg-panel: #111318; --bg-hover: #1a1d24; --border-color: #232730; 
             --text-main: #ffffff; --text-muted: #8b95a5; --accent-green: #0ecb81; --accent-red: #f6465d; 
@@ -431,7 +439,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         .binary-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; }
         .btn-binary-call { background: linear-gradient(135deg, #0ecb81, #06a566); color: #fff; padding: 15px; font-size: 16px; border-radius: 10px; font-weight: 700; border: none; cursor: pointer; box-shadow: 0 4px 15px rgba(14, 203, 129, 0.3); transition: 0.2s; }
         .btn-binary-put { background: linear-gradient(135deg, #f6465d, #c93043); color: #fff; padding: 15px; font-size: 16px; border-radius: 10px; font-weight: 700; border: none; cursor: pointer; box-shadow: 0 4px 15px rgba(246, 70, 93, 0.3); transition: 0.2s; }
-        .active-binary-box { background: rgba(243, 186, 47, 0.1); border: 1px solid var(--accent-gold); padding: 15px; border-radius: 12px; text-align: center; font-family: var(--font-mono); }
+        .active-binary-box { background: rgba(243, 186, 47, 0.1); border: 1px solid var(--accent-gold); padding: 15px; border-radius: 12px; text-align: center; font-family: var(--font-mono); position: relative; }
         .timer-display { font-size: 32px; font-weight: bold; color: var(--accent-gold); margin: 5px 0; text-shadow: 0 0 15px rgba(243,186,47,0.5); }
         .ai-panel { border: 1px solid rgba(41, 98, 255, 0.2); background: linear-gradient(180deg, #0d111a 0%, var(--bg-panel) 100%); position: relative; overflow: hidden; flex-shrink: 0; }
         .ai-panel::before { content: ''; position: absolute; top: -50px; left: -50px; width: 150px; height: 150px; background: radial-gradient(circle, rgba(41,98,255,0.15) 0%, transparent 70%); border-radius: 50%; }
@@ -619,8 +627,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 <div class="page-header"><i class="fas fa-cog text-muted"></i> Terminal Settings</div>
                 <div class="settings-group">
                     <h3 style="margin-bottom: 15px; font-size: 16px;">API Integrations</h3>
-                    <label class="settings-label">Bybit API Key</label><input type="password" class="settings-input" value="••••••••••••••••••••••••••••" readonly>
-                    <label class="settings-label">Groq API Key</label><input type="password" class="settings-input" value="••••••••••••••••••••••••••••" readonly>
+                    
+                    <label class="settings-label">Bybit API Key</label>
+                    <input type="password" class="settings-input" value="<?php echo !empty($_ENV['BYBIT_API_KEY']) ? $_ENV['BYBIT_API_KEY'] : 'Not Found in .env'; ?>" readonly>
+                    
+                    <label class="settings-label">Bybit Secret Key</label>
+                    <input type="password" class="settings-input" value="<?php echo !empty($_ENV['BYBIT_SECRET_KEY']) ? '••••••••••••••••' : 'Not Found in .env'; ?>" readonly>
+                    
+                    <label class="settings-label">Groq API Key</label>
+                    <input type="password" class="settings-input" value="<?php echo !empty($_ENV['GROQ_API_KEY']) ? '••••••••••••••••' : 'Not Found in .env'; ?>" readonly>
                 </div>
             </div>
         </div>
@@ -668,6 +683,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                         
                         <div id="binary-active-area" style="display: <?php echo ($_SESSION['open_binary'] ? 'block' : 'none'); ?>;">
                             <div class="active-binary-box">
+                                <button class="btn" style="position: absolute; top: 10px; right: 10px; width: auto; padding: 5px 10px; background: var(--accent-red); color: white; border-radius: 4px; font-size: 12px;" onclick="cancelBinary()">X</button>
                                 <div style="font-size: 11px; color: var(--text-muted); letter-spacing: 1px;">ACTIVE POSITION</div>
                                 <div style="font-size: 18px; font-weight: bold; margin-top: 5px;">
                                     <?php echo $_SESSION['open_binary']['direction'] ?? ''; ?> @ $<?php echo number_format($_SESSION['open_binary']['entry_price'] ?? 0, 2); ?>
@@ -756,7 +772,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     <?php endif; ?>
 
     <script>
-        // (JavaScript is identical to your last working version)
         let currentPrice = 0;
         let chartData = []; 
         let currentTimeframe = '1m';
@@ -852,8 +867,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                     ctx.fillStyle = isGreen ? 'rgba(14, 203, 129, 0.3)' : 'rgba(246, 70, 93, 0.3)';
                     ctx.fillRect(x - candleWidth/2, height - volHeight, candleWidth, volHeight);
                 });
+
+                // --- DRAW CURRENT PRICE LINE ---
                 const currentY = padding + ((maxPrice - currentPrice) / priceRange) * (chartHeight - padding*2);
                 ctx.beginPath(); ctx.setLineDash([5, 5]); ctx.strokeStyle = '#f3ba2f'; ctx.moveTo(0, currentY); ctx.lineTo(width, currentY); ctx.stroke(); ctx.setLineDash([]); 
+
+                // --- DRAW BINARY ENTRY LINE ---
+                if (openBinary) {
+                    const entryY = padding + ((maxPrice - openBinary.entry_price) / priceRange) * (chartHeight - padding*2);
+                    ctx.beginPath(); ctx.setLineDash([]); ctx.strokeStyle = '#2962ff'; ctx.lineWidth = 2; ctx.moveTo(0, entryY); ctx.lineTo(width, entryY); ctx.stroke();
+                    ctx.fillStyle = '#2962ff'; ctx.font = 'bold 12px Inter';
+                    ctx.fillText((openBinary.direction === 'CALL' ? 'CALL ENTRY: $' : 'PUT ENTRY: $') + openBinary.entry_price.toFixed(2), 10, entryY - 5);
+                }
             }
 
             function connectWebSocket() {
@@ -959,6 +984,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 formData.append('action', 'cash_out_binary');
                 formData.append('current_price', currentPrice);
                 formData.append('locked_payout', locked_payout);
+                formData.append('ajax', '1');
+                fetch('index.php', { method: 'POST', body: formData })
+                .then(res => res.json()).then(data => { alert(data.message); window.location.reload(); });
+            }
+
+            // NEW: Cancel Binary to place a new one
+            window.cancelBinary = function() {
+                if (!confirm("Cancel this trade and refund your stake?")) return;
+                const formData = new FormData();
+                formData.append('action', 'cancel_binary');
                 formData.append('ajax', '1');
                 fetch('index.php', { method: 'POST', body: formData })
                 .then(res => res.json()).then(data => { alert(data.message); window.location.reload(); });
