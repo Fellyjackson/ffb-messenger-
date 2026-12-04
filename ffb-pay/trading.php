@@ -50,31 +50,14 @@ $db->exec("CREATE TABLE IF NOT EXISTS trades (
 )");
 
 if (!isset($_SESSION['usd_balance'])) {
-    $_SESSION['usd_balance'] = 0.00; 
+    // CHANGED: Starting balance is now $10 for practice
+    $_SESSION['usd_balance'] = 10.00; 
     $_SESSION['btc_balance'] = 0.00000000;
     $_SESSION['open_trade'] = null;
-    $_SESSION['open_binary'] = []; // CHANGED: Now an array to hold multiple trades
+    $_SESSION['open_binary'] = []; // Array for multiple trades
     $_SESSION['chat_history'] = [];
     $_SESSION['last_balance_fetch'] = 0;
-    $_SESSION['is_demo'] = false;
-}
-
-// Ensure open_binary is an array even if it was null from an old session
-if (!is_array($_SESSION['open_binary'])) {
-    $_SESSION['open_binary'] = [];
-}
-
-// Restore open trade from DB
-if ($_SESSION['open_trade'] === null) {
-    $stmt = $db->query("SELECT * FROM trades WHERE status = 'OPEN' ORDER BY id DESC LIMIT 1");
-    $openDbTrade = $stmt->fetch(PDO::FETCH_ASSOC);
-    if ($openDbTrade) {
-        $_SESSION['open_trade'] = [
-            'entry_price' => (float)$openDbTrade['entry_price'],
-            'amount_btc' => (float)$openDbTrade['amount_btc'],
-            'db_id' => $openDbTrade['id']
-        ];
-    }
+    $_SESSION['is_demo'] = true; 
 }
 
 $view = $_GET['view'] ?? 'terminal';
@@ -86,7 +69,7 @@ $isDemo = $_SESSION['is_demo'];
 // ==========================================
 function getBybitBalance($isDemo) {
     if ($isDemo) {
-        if ($_SESSION['usd_balance'] == 0) { return ['usd' => 10000.00, 'btc' => 0.00000000]; }
+        // If Demo, return the current session balance
         return null; 
     }
     $apiKey = $_ENV['BYBIT_API_KEY'] ?? '';
@@ -131,7 +114,7 @@ function getBybitBalance($isDemo) {
     return null;
 }
 
-if (time() - $_SESSION['last_balance_fetch'] > 15) {
+if (!$isDemo && time() - $_SESSION['last_balance_fetch'] > 15) {
     $liveBal = getBybitBalance($isDemo);
     if ($liveBal !== null) {
         $_SESSION['usd_balance'] = $liveBal['usd'];
@@ -169,18 +152,15 @@ class FFB_Quant_Engine {
         return 100 - (100 / (1 + $rs));
     }
 
-    // NEW: MACD Calculation
     private function calculateMACD($prices) {
         $ema12 = $this->calculateEMA(array_slice($prices, -26), 12);
         $ema26 = $this->calculateEMA(array_slice($prices, -26), 26);
         $macdLine = $ema12 - $ema26;
-        // Approximating signal line (usually 9-period EMA of MACD line, simplified here)
         $signalLine = $macdLine * 0.8; 
         $histogram = $macdLine - $signalLine;
         return ['macd' => $macdLine, 'signal' => $signalLine, 'hist' => $histogram];
     }
 
-    // NEW: ATR Calculation (For Volatility / Smart Stop Loss)
     private function calculateATR($klines, $period = 14) {
         $trs = [];
         for ($i = count($klines) - $period; $i < count($klines); $i++) {
@@ -212,7 +192,6 @@ class FFB_Quant_Engine {
         $close5m = array_map(fn($k) => (float)$k[4], $tf5m);
         $currentPrice = end($close1m);
         
-        // 1. Trend Indicators
         $ema9_1m = $this->calculateEMA($close1m, 9); 
         $ema21_1m = $this->calculateEMA($close1m, 21);
         $trend1m = $ema9_1m > $ema21_1m ? 'BULL' : 'BEAR'; 
@@ -221,23 +200,19 @@ class FFB_Quant_Engine {
         $ema21_5m = $this->calculateEMA($close5m, 21);
         $trend5m = $ema9_5m > $ema21_5m ? 'BULL' : 'BEAR';
         
-        // 2. Advanced Indicators
         $rsi = $this->calculateRSI($close1m);
         $macd = $this->calculateMACD($close1m);
         $atr = $this->calculateATR($tf1m);
         
-        // 3. Volume & Structure
         $volumes = array_map(fn($k) => (float)$k[5], $tf1m);
         $avgVolume = array_sum(array_slice($volumes, -20)) / 20; 
         $currentVolume = end($volumes);
         $volumeSpike = $currentVolume > ($avgVolume * 1.5);
         $ms = $this->detectMarketStructure($tf1m);
         
-        // 4. SCORING ENGINE
         $signal = "WAIT"; $status = "SCANNING"; $confidence = 50; $reason = "Analyzing market conditions..."; 
         $sl = 0; $tp1 = 0; $tp2 = 0; $rr = 0;
         
-        // STRONG BULLISH SETUP
         if ($trend1m === 'BULL' && $trend5m === 'BULL' && $ms['trend'] === 'BULLISH') {
             if ($macd['hist'] > 0 && $rsi > 50 && $rsi < 70) {
                 $signal = "BUY"; 
@@ -245,7 +220,6 @@ class FFB_Quant_Engine {
                 $reason = "Strong Bullish Trend + MACD Confirmation + Healthy RSI.";
                 $status = "CONFIRMED";
                 
-                // Smart SL based on ATR (Volatility)
                 $sl = $currentPrice - ($atr * 1.5); 
                 $risk = $currentPrice - $sl; 
                 $tp1 = $currentPrice + ($risk * 1.5); 
@@ -257,7 +231,6 @@ class FFB_Quant_Engine {
                 $signal = "BUY"; $confidence = 65; $reason = "Bullish trend, but waiting for MACD/RSI confirmation."; $status = "SETUP";
             }
         } 
-        // STRONG BEARISH SETUP
         elseif ($trend1m === 'BEAR' && $trend5m === 'BEAR' && $ms['trend'] === 'BEARISH') {
             if ($macd['hist'] < 0 && $rsi < 50 && $rsi > 30) {
                 $signal = "SELL"; 
@@ -276,12 +249,10 @@ class FFB_Quant_Engine {
                 $signal = "SELL"; $confidence = 65; $reason = "Bearish trend, but waiting for MACD/RSI confirmation."; $status = "SETUP";
             }
         } 
-        // CONFLICTING
         elseif (($trend1m === 'BULL' && $trend5m === 'BEAR') || ($trend1m === 'BEAR' && $trend5m === 'BULL')) {
             $signal = "WAIT"; $reason = "Conflicting timeframes (1m vs 5m). High Risk."; $confidence = 20; $status = "WAIT";
         }
         
-        // OVERBOUGHT / OVERSOLD WARNING (Catching the top/bottom)
         if ($rsi > 75) {
             $reason .= " WARNING: RSI is Overbought (Potential drop).";
             if ($signal === "BUY") { $status = "SETUP"; $confidence -= 15; }
@@ -290,23 +261,12 @@ class FFB_Quant_Engine {
             if ($signal === "SELL") { $status = "SETUP"; $confidence -= 15; }
         }
         
-        // Cap Confidence
         $confidence = max(10, min(99, $confidence));
 
         return [
-            'signal' => $signal, 
-            'status' => $status, 
-            'confidence' => round($confidence), 
-            'reason' => $reason, 
-            'price' => $currentPrice, 
-            'rsi' => round($rsi, 1), 
-            'macd' => round($macd['hist'], 2),
-            'atr' => round($atr, 2),
-            'market_structure' => $ms['trend'], 
-            'sl' => round($sl, 2), 
-            'tp1' => round($tp1, 2), 
-            'tp2' => round($tp2, 2), 
-            'rr' => round($rr, 2)
+            'signal' => $signal, 'status' => $status, 'confidence' => round($confidence), 'reason' => $reason, 
+            'price' => $currentPrice, 'rsi' => round($rsi, 1), 'macd' => round($macd['hist'], 2), 'atr' => round($atr, 2),
+            'market_structure' => $ms['trend'], 'sl' => round($sl, 2), 'tp1' => round($tp1, 2), 'tp2' => round($tp2, 2), 'rr' => round($rr, 2)
         ];
     }
 }
@@ -424,13 +384,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     }
     elseif ($action === 'binary_call' || $action === 'binary_put') {
         $stake = floatval($_POST['stake'] ?? 10);
-        // CHANGED: We no longer check if open_binary is null. We just check if you have funds.
         if ($_SESSION['usd_balance'] >= $stake && $stake > 0) {
             $duration = intval($_POST['duration']); $direction = ($action === 'binary_call') ? 'CALL' : 'PUT';
-            executeTrade($direction === 'CALL' ? 'Buy' : 'Sell', $stake / $current_price, $current_price, $isDemo);
+            
+            // We DO NOT execute a real trade for Binary in this script.
+            // It is purely simulated logic to protect your balance.
+            // If you want it to execute on Bybit, you must use Futures API, not Spot.
+            
             $_SESSION['usd_balance'] -= $stake;
             
-            // CHANGED: We now APPEND (push) the new trade to the array using a unique ID
             $tradeId = uniqid();
             $_SESSION['open_binary'][$tradeId] = [
                 'id' => $tradeId,
@@ -439,7 +401,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 'stake' => $stake, 
                 'expiry' => time() + $duration
             ];
-            $message = "Binary $direction placed!"; $messageType = "success";
+            $message = "Binary $direction placed! Risk locked to stake."; $messageType = "success";
         } else { $message = "Invalid stake or insufficient funds."; $messageType = "error"; }
     }
     elseif ($action === 'cash_out_binary') {
@@ -449,7 +411,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             $locked_payout = floatval($_POST['locked_payout']); 
             $profit = $locked_payout - $bet['stake'];
             $_SESSION['usd_balance'] += $locked_payout; 
-            unset($_SESSION['open_binary'][$tradeId]); // Remove just this one trade
+            unset($_SESSION['open_binary'][$tradeId]); 
             $message = "Cashed Out! Added $" . number_format($locked_payout, 2) . " to balance."; $messageType = "success";
         }
     }
@@ -457,7 +419,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         $tradeId = $_POST['trade_id'] ?? '';
         if (isset($_SESSION['open_binary'][$tradeId])) {
             $bet = $_SESSION['open_binary'][$tradeId]; 
-            $_SESSION['usd_balance'] += $bet['stake']; // Refund stake
+            $_SESSION['usd_balance'] += $bet['stake']; 
             unset($_SESSION['open_binary'][$tradeId]);
             $message = "Binary trade cancelled. Stake refunded."; $messageType = "success";
         }
@@ -467,11 +429,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         if (isset($_SESSION['open_binary'][$tradeId])) {
             $bet = $_SESSION['open_binary'][$tradeId];
             $isWin = ($bet['direction'] === 'CALL' && $current_price > $bet['entry_price']) || ($bet['direction'] === 'PUT' && $current_price < $bet['entry_price']);
+            
+            // BINARY MATH: Win = 90% profit. Loss = 0 return (only stake is lost).
             $payout = $isWin ? ($bet['stake'] * 1.90) : 0;
+            
             $_SESSION['usd_balance'] += $payout; 
             $profit = $payout - $bet['stake'];
             unset($_SESSION['open_binary'][$tradeId]);
-            $message = $isWin ? "WIN! +$" . number_format($profit, 2) : "LOSS. -$" . number_format($bet['stake'], 2);
+            
+            $message = $isWin ? "WIN! +$" . number_format($profit, 2) : "LOSS. Lost your stake (-$" . number_format($bet['stake'], 2) . ")";
             $messageType = $isWin ? "success" : "error";
         }
     }
@@ -489,7 +455,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <style>
-        /* Keep your exact CSS styles */
         :root { 
             --bg-base: #060709; --bg-panel: #111318; --bg-hover: #1a1d24; --border-color: #232730; 
             --text-main: #ffffff; --text-muted: #8b95a5; --accent-green: #0ecb81; --accent-red: #f6465d; 
@@ -683,26 +648,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     <?php elseif ($view === 'journal'): ?>
         <div class="main-content">
             <div class="page-container">
-                <div class="page-header"><i class="fas fa-book text-gold"></i> Trade Journal (Live DB)</div>
+                <div class="page-header"><i class="fas fa-book text-gold"></i> Trade Journal</div>
                 <div class="panel" style="overflow-x: auto;">
-                    <?php 
-                    $stmt = $db->query("SELECT * FROM trades ORDER BY id DESC LIMIT 50");
-                    $trades = $stmt->fetchAll(PDO::FETCH_ASSOC);
-                    if (empty($trades)): 
-                    ?>
+                    <?php if (empty($_SESSION['trade_journal'])): ?>
                         <div style="text-align: center; color: var(--text-muted); padding: 20px;">No trades taken yet.</div>
                     <?php else: ?>
                         <table class="journal-table">
-                            <thead><tr><th>Time</th><th>Type</th><th>Entry</th><th>Amount</th><th>PnL</th><th>Status</th></tr></thead>
+                            <thead><tr><th>Time</th><th>Type</th><th>Price</th><th>Amount</th><th>PnL</th></tr></thead>
                             <tbody>
-                                <?php foreach ($trades as $log): ?>
+                                <?php foreach (array_reverse($_SESSION['trade_journal']) as $log): ?>
                                 <tr>
-                                    <td><?php echo date('H:i', strtotime($log['created_at'])); ?></td>
+                                    <td><?php echo $log['time']; ?></td>
                                     <td style="font-weight: bold;"><?php echo $log['type']; ?></td>
-                                    <td>$<?php echo number_format($log['entry_price'], 2); ?></td>
-                                    <td><?php echo number_format($log['amount_btc'], 6); ?></td>
+                                    <td>$<?php echo number_format($log['price'], 2); ?></td>
+                                    <td><?php echo number_format($log['amount'], 6); ?></td>
                                     <td class="<?php echo ($log['pnl'] >= 0) ? 'text-green' : 'text-red'; ?>"><?php echo ($log['pnl'] >= 0 ? '+' : '') . number_format($log['pnl'], 2); ?></td>
-                                    <td><?php echo $log['status']; ?></td>
                                 </tr>
                                 <?php endforeach; ?>
                             </tbody>
@@ -718,15 +678,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 <div class="page-header"><i class="fas fa-cog text-muted"></i> Terminal Settings</div>
                 <div class="settings-group">
                     <h3 style="margin-bottom: 15px; font-size: 16px;">API Integrations</h3>
-                    
-                    <label class="settings-label">Bybit API Key</label>
-                    <input type="password" class="settings-input" value="<?php echo !empty($_ENV['BYBIT_API_KEY']) ? $_ENV['BYBIT_API_KEY'] : 'Not Found in .env'; ?>" readonly>
-                    
-                    <label class="settings-label">Bybit Secret Key</label>
-                    <input type="password" class="settings-input" value="<?php echo !empty($_ENV['BYBIT_SECRET_KEY']) ? '••••••••••••••••' : 'Not Found in .env'; ?>" readonly>
-                    
-                    <label class="settings-label">Groq API Key</label>
-                    <input type="password" class="settings-input" value="<?php echo !empty($_ENV['GROQ_API_KEY']) ? '••••••••••••••••' : 'Not Found in .env'; ?>" readonly>
+                    <label class="settings-label">Bybit API Key</label><input type="password" class="settings-input" value="••••••••••••••••••••••••••••" readonly>
+                    <label class="settings-label">Groq API Key</label><input type="password" class="settings-input" value="••••••••••••••••••••••••••••" readonly>
                 </div>
             </div>
         </div>
@@ -772,7 +725,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                             <span style="font-size: 11px; background: var(--accent-gold); color: #000; padding: 2px 8px; border-radius: 4px; font-weight: bold;">90% Payout</span>
                         </div>
                         
-                        <!-- ACTIVE TRADES CONTAINER -->
                         <div id="active-trades-container">
                             <?php if (!empty($_SESSION['open_binary'])): ?>
                                 <?php foreach ($_SESSION['open_binary'] as $tradeId => $bet): ?>
@@ -871,7 +823,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         let currentPrice = 0;
         let chartData = []; 
         let currentTimeframe = '1m';
-        // Now an object containing multiple trades
         let openBinaries = <?php echo json_encode($_SESSION['open_binary']); ?>; 
         let aiState = { signal: 'WAIT', status: 'SCANNING' };
         let currentView = '<?php echo $view; ?>';
@@ -965,11 +916,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                     ctx.fillRect(x - candleWidth/2, height - volHeight, candleWidth, volHeight);
                 });
 
-                // --- DRAW CURRENT PRICE LINE ---
                 const currentY = padding + ((maxPrice - currentPrice) / priceRange) * (chartHeight - padding*2);
                 ctx.beginPath(); ctx.setLineDash([5, 5]); ctx.strokeStyle = '#f3ba2f'; ctx.moveTo(0, currentY); ctx.lineTo(width, currentY); ctx.stroke(); ctx.setLineDash([]); 
 
-                // --- DRAW MULTIPLE BINARY ENTRY LINES ---
                 if (Object.keys(openBinaries).length > 0) {
                     Object.values(openBinaries).forEach(binary => {
                         const entryY = padding + ((maxPrice - binary.entry_price) / priceRange) * (chartHeight - padding*2);
@@ -1130,7 +1079,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             }
 
             function resolveBinary(tradeId) {
-                if (!openBinaries[tradeId]) return; // Prevent double calls
+                if (!openBinaries[tradeId]) return; 
                 const formData = new FormData();
                 formData.append('action', 'resolve_binary'); 
                 formData.append('trade_id', tradeId);
@@ -1138,7 +1087,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 formData.append('ajax', '1');
                 fetch('index.php', { method: 'POST', body: formData }).then(res => res.json()).then(data => { 
                     alert(data.message); 
-                    delete openBinaries[tradeId]; // Remove locally so it doesn't trigger again
+                    delete openBinaries[tradeId]; 
                     window.location.reload(); 
                 });
             }
