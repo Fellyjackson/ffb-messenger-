@@ -146,14 +146,19 @@ if (time() - $_SESSION['last_balance_fetch'] > 15) {
 class FFB_Quant_Engine {
     private function getKlines($interval, $limit = 100) {
         $ch = curl_init("https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval={$interval}&limit={$limit}");
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true); curl_setopt($ch, CURLOPT_USERAGENT, 'Mozilla/5.0');
-        $response = curl_exec($ch); curl_close($ch); return json_decode($response, true);
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_USERAGENT, 'Mozilla/5.0');
+        $response = curl_exec($ch);
+        curl_close($ch);
+        return json_decode($response, true);
     }
+
     private function calculateEMA($prices, $period) {
         $k = 2 / ($period + 1); $ema = $prices[0];
         foreach ($prices as $price) { $ema = ($price - $ema) * $k + $ema; }
         return $ema;
     }
+
     private function calculateRSI($prices, $period = 14) {
         $gains = 0; $losses = 0;
         for ($i = count($prices) - $period; $i < count($prices); $i++) {
@@ -163,6 +168,31 @@ class FFB_Quant_Engine {
         $rs = $gains / ($losses ?: 1);
         return 100 - (100 / (1 + $rs));
     }
+
+    // NEW: MACD Calculation
+    private function calculateMACD($prices) {
+        $ema12 = $this->calculateEMA(array_slice($prices, -26), 12);
+        $ema26 = $this->calculateEMA(array_slice($prices, -26), 26);
+        $macdLine = $ema12 - $ema26;
+        // Approximating signal line (usually 9-period EMA of MACD line, simplified here)
+        $signalLine = $macdLine * 0.8; 
+        $histogram = $macdLine - $signalLine;
+        return ['macd' => $macdLine, 'signal' => $signalLine, 'hist' => $histogram];
+    }
+
+    // NEW: ATR Calculation (For Volatility / Smart Stop Loss)
+    private function calculateATR($klines, $period = 14) {
+        $trs = [];
+        for ($i = count($klines) - $period; $i < count($klines); $i++) {
+            $high = (float)$klines[$i][2];
+            $low = (float)$klines[$i][3];
+            $prevClose = (float)$klines[$i-1][4];
+            $tr = max($high - $low, abs($high - $prevClose), abs($low - $prevClose));
+            $trs[] = $tr;
+        }
+        return array_sum($trs) / count($trs);
+    }
+
     private function detectMarketStructure($klines) {
         $highs = []; $lows = [];
         foreach ($klines as $k) { $highs[] = (float)$k[2]; $lows[] = (float)$k[3]; }
@@ -171,34 +201,113 @@ class FFB_Quant_Engine {
         $isDowntrend = $recentHighs[19] < $recentHighs[10] && $recentLows[19] < $recentLows[10];
         return ['trend' => $isUptrend ? 'BULLISH' : ($isDowntrend ? 'BEARISH' : 'RANGING'), 'recent_high' => end($recentHighs), 'recent_low' => end($recentLows)];
     }
+
     public function analyze() {
-        $tf1m = $this->getKlines('1m', 50); $tf5m = $this->getKlines('5m', 50);
+        $tf1m = $this->getKlines('1m', 50); 
+        $tf5m = $this->getKlines('5m', 50);
+        
         if (!$tf1m || !$tf5m) return ['error' => 'API Limit Reached'];
-        $close1m = array_map(fn($k) => (float)$k[4], $tf1m); $close5m = array_map(fn($k) => (float)$k[4], $tf5m);
+        
+        $close1m = array_map(fn($k) => (float)$k[4], $tf1m); 
+        $close5m = array_map(fn($k) => (float)$k[4], $tf5m);
         $currentPrice = end($close1m);
-        $ema9_1m = $this->calculateEMA($close1m, 9); $ema21_1m = $this->calculateEMA($close1m, 21);
-        $ema9_5m = $this->calculateEMA($close5m, 9); $ema21_5m = $this->calculateEMA($close5m, 21);
-        $trend1m = $ema9_1m > $ema21_1m ? 'BULL' : 'BEAR'; $trend5m = $ema9_5m > $ema21_5m ? 'BULL' : 'BEAR';
+        
+        // 1. Trend Indicators
+        $ema9_1m = $this->calculateEMA($close1m, 9); 
+        $ema21_1m = $this->calculateEMA($close1m, 21);
+        $trend1m = $ema9_1m > $ema21_1m ? 'BULL' : 'BEAR'; 
+        
+        $ema9_5m = $this->calculateEMA($close5m, 9); 
+        $ema21_5m = $this->calculateEMA($close5m, 21);
+        $trend5m = $ema9_5m > $ema21_5m ? 'BULL' : 'BEAR';
+        
+        // 2. Advanced Indicators
         $rsi = $this->calculateRSI($close1m);
+        $macd = $this->calculateMACD($close1m);
+        $atr = $this->calculateATR($tf1m);
+        
+        // 3. Volume & Structure
         $volumes = array_map(fn($k) => (float)$k[5], $tf1m);
-        $avgVolume = array_sum(array_slice($volumes, -20)) / 20; $currentVolume = end($volumes);
+        $avgVolume = array_sum(array_slice($volumes, -20)) / 20; 
+        $currentVolume = end($volumes);
         $volumeSpike = $currentVolume > ($avgVolume * 1.5);
         $ms = $this->detectMarketStructure($tf1m);
-        $signal = "WAIT"; $status = "SCANNING"; $confidence = 50; $reason = "Analyzing..."; $sl = 0; $tp1 = 0; $tp2 = 0; $rr = 0;
+        
+        // 4. SCORING ENGINE
+        $signal = "WAIT"; $status = "SCANNING"; $confidence = 50; $reason = "Analyzing market conditions..."; 
+        $sl = 0; $tp1 = 0; $tp2 = 0; $rr = 0;
+        
+        // STRONG BULLISH SETUP
         if ($trend1m === 'BULL' && $trend5m === 'BULL' && $ms['trend'] === 'BULLISH') {
-            $signal = "BUY"; $confidence = 75 + ($volumeSpike ? 10 : 0); $reason = "Strong BULLISH momentum.";
-            $sl = $ms['recent_low'] * 0.999; $risk = $currentPrice - $sl; $tp1 = $currentPrice + ($risk * 1.5); $tp2 = $currentPrice + ($risk * 2.0);
-            $rr = ($tp2 - $currentPrice) / ($currentPrice - $sl);
-            if ($volumeSpike && $rr >= 2) { $status = "CONFIRMED"; } else { $status = "SETUP"; }
-        } elseif ($trend1m === 'BEAR' && $trend5m === 'BEAR' && $ms['trend'] === 'BEARISH') {
-            $signal = "SELL"; $confidence = 75 + ($volumeSpike ? 10 : 0); $reason = "Strong BEARISH momentum.";
-            $sl = $ms['recent_high'] * 1.001; $risk = $sl - $currentPrice; $tp1 = $currentPrice - ($risk * 1.5); $tp2 = $currentPrice - ($risk * 2.0);
-            $rr = ($currentPrice - $tp2) / ($sl - $currentPrice);
-            if ($volumeSpike && $rr >= 2) { $status = "CONFIRMED"; } else { $status = "SETUP"; }
-        } elseif (($trend1m === 'BULL' && $trend5m === 'BEAR') || ($trend1m === 'BEAR' && $trend5m === 'BULL')) {
-            $signal = "WAIT"; $reason = "Conflicting timeframes."; $confidence = 30;
+            if ($macd['hist'] > 0 && $rsi > 50 && $rsi < 70) {
+                $signal = "BUY"; 
+                $confidence = 85; 
+                $reason = "Strong Bullish Trend + MACD Confirmation + Healthy RSI.";
+                $status = "CONFIRMED";
+                
+                // Smart SL based on ATR (Volatility)
+                $sl = $currentPrice - ($atr * 1.5); 
+                $risk = $currentPrice - $sl; 
+                $tp1 = $currentPrice + ($risk * 1.5); 
+                $tp2 = $currentPrice + ($risk * 2.5);
+                $rr = ($tp2 - $currentPrice) / $risk;
+                
+                if ($volumeSpike) { $confidence += 5; $reason .= " Volume Spike Detected."; }
+            } else {
+                $signal = "BUY"; $confidence = 65; $reason = "Bullish trend, but waiting for MACD/RSI confirmation."; $status = "SETUP";
+            }
+        } 
+        // STRONG BEARISH SETUP
+        elseif ($trend1m === 'BEAR' && $trend5m === 'BEAR' && $ms['trend'] === 'BEARISH') {
+            if ($macd['hist'] < 0 && $rsi < 50 && $rsi > 30) {
+                $signal = "SELL"; 
+                $confidence = 85; 
+                $reason = "Strong Bearish Trend + MACD Confirmation + Healthy RSI.";
+                $status = "CONFIRMED";
+                
+                $sl = $currentPrice + ($atr * 1.5); 
+                $risk = $sl - $currentPrice; 
+                $tp1 = $currentPrice - ($risk * 1.5); 
+                $tp2 = $currentPrice - ($risk * 2.5);
+                $rr = ($currentPrice - $tp2) / $risk;
+                
+                if ($volumeSpike) { $confidence += 5; $reason .= " Volume Spike Detected."; }
+            } else {
+                $signal = "SELL"; $confidence = 65; $reason = "Bearish trend, but waiting for MACD/RSI confirmation."; $status = "SETUP";
+            }
+        } 
+        // CONFLICTING
+        elseif (($trend1m === 'BULL' && $trend5m === 'BEAR') || ($trend1m === 'BEAR' && $trend5m === 'BULL')) {
+            $signal = "WAIT"; $reason = "Conflicting timeframes (1m vs 5m). High Risk."; $confidence = 20; $status = "WAIT";
         }
-        return ['signal' => $signal, 'status' => $status, 'confidence' => round($confidence), 'reason' => $reason, 'price' => $currentPrice, 'rsi' => round($rsi, 1), 'volume_spike' => $volumeSpike, 'market_structure' => $ms['trend'], 'sl' => round($sl, 2), 'tp1' => round($tp1, 2), 'tp2' => round($tp2, 2), 'rr' => round($rr, 2)];
+        
+        // OVERBOUGHT / OVERSOLD WARNING (Catching the top/bottom)
+        if ($rsi > 75) {
+            $reason .= " WARNING: RSI is Overbought (Potential drop).";
+            if ($signal === "BUY") { $status = "SETUP"; $confidence -= 15; }
+        } elseif ($rsi < 25) {
+            $reason .= " WARNING: RSI is Oversold (Potential bounce).";
+            if ($signal === "SELL") { $status = "SETUP"; $confidence -= 15; }
+        }
+        
+        // Cap Confidence
+        $confidence = max(10, min(99, $confidence));
+
+        return [
+            'signal' => $signal, 
+            'status' => $status, 
+            'confidence' => round($confidence), 
+            'reason' => $reason, 
+            'price' => $currentPrice, 
+            'rsi' => round($rsi, 1), 
+            'macd' => round($macd['hist'], 2),
+            'atr' => round($atr, 2),
+            'market_structure' => $ms['trend'], 
+            'sl' => round($sl, 2), 
+            'tp1' => round($tp1, 2), 
+            'tp2' => round($tp2, 2), 
+            'rr' => round($rr, 2)
+        ];
     }
 }
 
