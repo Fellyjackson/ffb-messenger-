@@ -24,13 +24,12 @@ if (isset($_GET['reset'])) {
 // === MODE SWITCHER LOGIC ===
 if (isset($_GET['toggle_mode'])) {
     $_SESSION['is_demo'] = !($_SESSION['is_demo'] ?? false);
-    $_SESSION['usd_balance'] = 0.00; 
+    $_SESSION['usd_balance'] = 10.00; // FIXED: Reset to $10 when switching to Demo
     $_SESSION['btc_balance'] = 0.00000000;
     $_SESSION['last_balance_fetch'] = 0;
     header("Location: index.php");
     exit;
 }
-
 // ==========================================
 // 2. DATABASE SETUP (SQLite)
 // ==========================================
