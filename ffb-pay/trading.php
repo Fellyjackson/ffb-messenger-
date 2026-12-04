@@ -21,15 +21,26 @@ if (isset($_GET['reset'])) {
     exit;
 }
 
-// === MODE SWITCHER LOGIC ===
+// === MODE SWITCHER LOGIC (BULLETPROOF) ===
 if (isset($_GET['toggle_mode'])) {
-    $_SESSION['is_demo'] = !($_SESSION['is_demo'] ?? false);
-    $_SESSION['usd_balance'] = 10.00; // FIXED: Reset to $10 when switching to Demo
-    $_SESSION['btc_balance'] = 0.00000000;
+    $_SESSION['is_demo'] = !($_SESSION['is_demo'] ?? true);
+    
+    // Wipe everything to force a fresh fetch
+    if ($_SESSION['is_demo']) {
+        $_SESSION['usd_balance'] = 10.00; // Demo starts with $10
+        $_SESSION['btc_balance'] = 0.00000000;
+    } else {
+        $_SESSION['usd_balance'] = 0.00; // Live starts at $0 until API fetches
+        $_SESSION['btc_balance'] = 0.00000000;
+    }
+    
+    $_SESSION['open_trade'] = null;
+    $_SESSION['open_binary'] = [];
     $_SESSION['last_balance_fetch'] = 0;
     header("Location: index.php");
     exit;
 }
+
 // ==========================================
 // 2. DATABASE SETUP (SQLite)
 // ==========================================
@@ -64,13 +75,15 @@ $page = $_GET['page'] ?? '';
 $isDemo = $_SESSION['is_demo'];
 
 // ==========================================
-// 3. BYBIT BALANCE FETCHER
+// 3. BYBIT BALANCE FETCHER (STRICT)
 // ==========================================
 function getBybitBalance($isDemo) {
+    // If Demo, we don't touch the session. The session holds the $10.
     if ($isDemo) {
-        // If Demo, return the current session balance
         return null; 
     }
+
+    // If Live, we MUST fetch from Bybit.
     $apiKey = $_ENV['BYBIT_API_KEY'] ?? '';
     $apiSecret = $_ENV['BYBIT_SECRET_KEY'] ?? '';
     if (empty($apiKey) || empty($apiSecret)) return null;
@@ -85,9 +98,10 @@ function getBybitBalance($isDemo) {
     $timeResult = json_decode($timeResponse, true);
     $timestamp = isset($timeResult['time']) ? $timeResult['time'] : round(microtime(true) * 1000);
     
-    $recvWindow = "5000";
+    $recvWindow = "20000"; // Increased for shared hosting lag
     $endpoint = $baseUrl . "/v5/account/wallet-balance?accountType={$accountType}";
-    $signatureStr = $timestamp . $apiKey . $recvWindow;
+    $queryString = "accountType=UNIFIED";
+    $signatureStr = $timestamp . $apiKey . $recvWindow . $queryString;
     $signature = hash_hmac('sha256', $signatureStr, $apiSecret);
 
     $ch = curl_init($endpoint);
@@ -95,7 +109,7 @@ function getBybitBalance($isDemo) {
     curl_setopt($ch, CURLOPT_HTTPHEADER, [
         'X-BAPI-API-KEY: ' . $apiKey, 'X-BAPI-SIGN: ' . $signature,
         'X-BAPI-TIMESTAMP: ' . $timestamp, 'X-BAPI-RECV-WINDOW: ' . $recvWindow,
-        'Content-Type: application/json'
+        'X-BAPI-SIGN-TYPE: 2', 'Content-Type: application/json'
     ]);
     $response = curl_exec($ch);
     curl_close($ch);
@@ -113,13 +127,23 @@ function getBybitBalance($isDemo) {
     return null;
 }
 
-if (!$isDemo && time() - $_SESSION['last_balance_fetch'] > 15) {
+// Fetch balance every 15 seconds
+if (time() - $_SESSION['last_balance_fetch'] > 15) {
     $liveBal = getBybitBalance($isDemo);
+    
     if ($liveBal !== null) {
+        // If Live fetch succeeds, update session
         $_SESSION['usd_balance'] = $liveBal['usd'];
         $_SESSION['btc_balance'] = $liveBal['btc'];
-        $_SESSION['last_balance_fetch'] = time();
+    } else {
+        // If Live fetch FAILS, and we are in LIVE mode, force balance to 0
+        // so we NEVER show Demo money in Live mode.
+        if (!$isDemo) {
+            $_SESSION['usd_balance'] = 0.00;
+            $_SESSION['btc_balance'] = 0.00000000;
+        }
     }
+    $_SESSION['last_balance_fetch'] = time();
 }
 
 // ==========================================
