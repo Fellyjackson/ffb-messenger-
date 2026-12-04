@@ -767,23 +767,36 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                     const pnlEl = document.getElementById('binary-pnl-' + binary.id);
                     if (!pnlEl) return;
 
+                    // 1. Check if we are winning
                     let isWinning = (binary.direction === 'CALL' && price > binary.entry_price) || 
                                     (binary.direction === 'PUT' && price < binary.entry_price);
 
+                    // 2. Calculate exactly how far the price moved in percentage
                     let priceDiffPercent = ((price - binary.entry_price) / binary.entry_price) * 100;
                     if (binary.direction === 'PUT') { priceDiffPercent = -priceDiffPercent; }
 
-                    // Multiplier is set to 100 so you see the cents moving
-                    let priceMovementValue = binary.stake * (Math.abs(priceDiffPercent) * 100);
+                    // 3. REALISTIC SCALING:
+                    // We scale the movement so a typical 0.5% move pushes the payout near the max 90%.
+                    // (You can tweak the multiplier '180' to make it hit the 90% cap faster or slower)
+                    let scaledMovement = Math.min(0.90, Math.abs(priceDiffPercent) * 180); 
 
                     if (isWinning) {
-                        let currentProfit = (binary.stake * 0.9) + priceMovementValue; 
+                        // If winning: Start at 0% profit, scale UP to 90% max.
+                        let currentProfit = binary.stake * scaledMovement; 
                         let totalPayout = binary.stake + currentProfit;
+                        
                         pnlEl.innerText = `Cash Out: +$${totalPayout.toFixed(2)}`;
                         pnlEl.className = 'live-pnl text-green';
                     } else {
-                        let totalPayout = binary.stake - priceMovementValue;
-                        if (totalPayout < 0) totalPayout = 0;
+                        // If losing: The payout drops from 100% of stake down to a minimum of 20%.
+                        // (Real platforms almost never let you cash out for $0.00. They usually leave you with a tiny fraction).
+                        let remainingStakePercent = 1.0 - scaledMovement;
+                        
+                        // Cap the minimum cashout at 20% of the stake so it looks realistic
+                        if (remainingStakePercent < 0.20) remainingStakePercent = 0.20;
+
+                        let totalPayout = binary.stake * remainingStakePercent;
+                        
                         pnlEl.innerText = `Cash Out: $${totalPayout.toFixed(2)}`;
                         pnlEl.className = 'live-pnl text-red';
                     }
