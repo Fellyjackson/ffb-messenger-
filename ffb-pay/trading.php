@@ -1,4 +1,6 @@
 <?php
+ini_set('display_errors', 1);
+error_reporting(E_ALL);
 // ==========================================
 // 1. SECURE ENVIRONMENT LOADER & SESSION
 // ==========================================
@@ -965,50 +967,52 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                     ws.send(JSON.stringify({ "op": "subscribe", "args": ["publicTrade.BTCUSDT"] })); 
                 };
                 ws.onmessage = (event) => {
-                    if (!isTabActive) return; 
-                    const data = JSON.parse(event.data);
-                    if (data.topic === 'publicTrade.BTCUSDT') {
-                        const price = parseFloat(data.data[0].p);
-                        currentPrice = price;
-                        updatePriceUI(price);
+                if (!isTabActive) return; 
+                const data = JSON.parse(event.data);
+                if (data.topic === 'publicTrade.BTCUSDT') {
+                    const price = parseFloat(data.data[0].p);
+                    currentPrice = price;
+                    updatePriceUI(price);
+                    
+                    if (chartData.length > 0) {
+                        const lastCandle = chartData[chartData.length - 1];
                         
-                        if (chartData.length > 0) {
-                            const lastCandle = chartData[chartData.length - 1];
-                            
-                            // Figure out how long a single candle lasts in milliseconds
-                            let tfMs = 60000; // default 1m
-                            if (currentTimeframe === '5m') tfMs = 300000;
-                            else if (currentTimeframe === '15m') tfMs = 900000;
-                            else if (currentTimeframe === '30m') tfMs = 1800000;
-                            else if (currentTimeframe === '1h') tfMs = 3600000;
-                            else if (currentTimeframe === '4h') tfMs = 14400000;
-                            else if (currentTimeframe === '1d') tfMs = 86400000;
+                        // Calculate timeframe in milliseconds
+                        let tfMs = 60000; // 1m
+                        if (currentTimeframe === '5m') tfMs = 300000;
+                        else if (currentTimeframe === '15m') tfMs = 900000;
+                        else if (currentTimeframe === '30m') tfMs = 1800000;
+                        else if (currentTimeframe === '1h') tfMs = 3600000;
+                        else if (currentTimeframe === '4h') tfMs = 14400000;
+                        else if (currentTimeframe === '1d') tfMs = 86400000;
 
-                            const now = Date.now();
+                        const now = Date.now();
+                        
+                        // FIXED: Multiply candle time by 1000 to convert seconds to milliseconds
+                        const candleTimeMs = lastCandle.time * 1000; 
 
-                            // IF THE TIME HAS PASSED -> CREATE A NEW CANDLE
-                            if (now >= lastCandle.time + tfMs) {
-                                chartData.push({
-                                    time: lastCandle.time + tfMs,
-                                    open: price,
-                                    high: price,
-                                    low: price,
-                                    close: price,
-                                    volume: 0
-                                });
-                                // Keep the chart from growing too large
-                                if (chartData.length > 100) chartData.shift();
-                            } else {
-                                // OTHERWISE -> UPDATE THE CURRENT CANDLE
-                                lastCandle.close = price;
-                                lastCandle.high = Math.max(lastCandle.high, price);
-                                lastCandle.low = Math.min(lastCandle.low, price);
-                            }
-                            
-                            drawChart();
-                            updateBinaryPnL(price);
+                        // If the current time is past the closing time of the last candle
+                        if (now >= candleTimeMs + tfMs) {
+                            chartData.push({
+                                time: lastCandle.time + (tfMs / 1000), // convert back to seconds
+                                open: price,
+                                high: price,
+                                low: price,
+                                close: price,
+                                volume: 0
+                            });
+                            if (chartData.length > 100) chartData.shift();
+                        } else {
+                            // Otherwise, just update the current candle
+                            lastCandle.close = price;
+                            lastCandle.high = Math.max(lastCandle.high, price);
+                            lastCandle.low = Math.min(lastCandle.low, price);
                         }
+                        
+                        drawChart();
+                        updateBinaryPnL(price);
                     }
+                  }        
                 };
                 ws.onclose = () => {
                     console.log("WebSocket Disconnected. Reconnecting in 3s...");
