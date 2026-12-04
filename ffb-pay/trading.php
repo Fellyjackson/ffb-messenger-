@@ -929,22 +929,54 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 await loadInitialData();
             }
 
-            async function loadInitialData() {
+         async function loadInitialData() {
                 try {
-                    const response = await fetch(`?action=get_history&interval=${currentTimeframe}`);
-                    const data = await response.json();
-                    if (!Array.isArray(data)) throw new Error("Invalid data");
-                    chartData = data.map(c => ({ time: c[0], open: parseFloat(c[1]), high: parseFloat(c[2]), low: parseFloat(c[3]), close: parseFloat(c[4]), volume: parseFloat(c[5]) }));
-                     if(chartData.length > 0) {
+                    // We fetch directly from Bybit's public API to avoid InfinityFree blocking our PHP cURL
+                    let bybitInterval = '1';
+                    if (currentTimeframe === '5m') bybitInterval = '5';
+                    else if (currentTimeframe === '15m') bybitInterval = '15';
+                    else if (currentTimeframe === '30m') bybitInterval = '30';
+                    else if (currentTimeframe === '1h') bybitInterval = '60';
+                    else if (currentTimeframe === '4h') bybitInterval = '240';
+                    else if (currentTimeframe === '1d') bybitInterval = 'D';
+
+                    const response = await fetch(`https://api.bybit.com/v5/market/kline?category=spot&symbol=BTCUSDT&interval=${bybitInterval}&limit=100`);
+                    const resData = await response.json();
+                    
+                    if (!resData.result || !resData.result.list) throw new Error("Invalid data from API");
+                    
+                    // Bybit sends newest first, so we reverse it for the chart
+                    const rawData = resData.result.list.reverse();
+                    
+                    chartData = rawData.map(c => ({ 
+                        time: parseInt(c[0] / 1000), // Convert ms to seconds
+                        open: parseFloat(c[1]), 
+                        high: parseFloat(c[2]), 
+                        low: parseFloat(c[3]), 
+                        close: parseFloat(c[4]), 
+                        volume: parseFloat(c[5]) 
+                    }));
+
+                    if(chartData.length > 0) {
                         currentPrice = chartData[chartData.length - 1].close;
                         updatePriceUI(currentPrice);
-                        resizeCanvas(); // Forces the canvas to size correctly on mobile
+                        resizeCanvas(); 
                         drawChart();
-                    } 
+                    }
+                    
                     connectWebSocket();
                     calculateRisk();
-                    startAllBinaryTimers();
-                } catch (e) { console.error("Data Error:", e); }
+                    if (openBinary) startBinaryTimer();
+                } catch (e) { 
+                    console.error("Data Error:", e); 
+                    // If it fails, try to just get the live price so the page doesn't freeze
+                    const fallback = await fetch('https://api.bybit.com/v5/market/tickers?category=spot&symbol=BTCUSDT');
+                    const fbData = await fallback.json();
+                    if (fbData.result && fbData.result.list) {
+                        currentPrice = parseFloat(fbData.result.list[0].lastPrice);
+                        updatePriceUI(currentPrice);
+                    }
+                }
             }
 
             function drawChart() {
