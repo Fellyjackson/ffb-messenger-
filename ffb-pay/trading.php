@@ -24,6 +24,11 @@ if (isset($_GET['reset'])) {
 // === MODE SWITCHER LOGIC ===
 if (isset($_GET['toggle_mode'])) {
     $_SESSION['is_demo'] = !($_SESSION['is_demo'] ?? false);
+    
+    // WIPE the fake/old balance immediately on switch
+    $_SESSION['usd_balance'] = 0.00; 
+    $_SESSION['btc_balance'] = 0.00000000;
+    
     $_SESSION['last_balance_fetch'] = 0; // Force refresh
     header("Location: index.php");
     exit;
