@@ -301,10 +301,50 @@ class FFB_Quant_Engine {
 // ==========================================
 if (isset($_GET['action']) && $_GET['action'] === 'get_history') {
     $interval = $_GET['interval'] ?? '1m';
-    $ch = curl_init("https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval={$interval}&limit=100");
-    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true); curl_setopt($ch, CURLOPT_USERAGENT, 'Mozilla/5.0');
-    echo curl_exec($ch); curl_close($ch); exit;
+    $limit = 100;
+    
+    // Map timeframes to Bybit format
+    $bybitInterval = $interval;
+    if ($interval === '1d') $bybitInterval = 'D';
+    else if ($interval === '4h') $bybitInterval = '240';
+    else if ($interval === '1h') $bybitInterval = '60';
+    else if ($interval === '30m') $bybitInterval = '30';
+    else if ($interval === '15m') $bybitInterval = '15';
+    else if ($interval === '5m') $bybitInterval = '5';
+    else $bybitInterval = '1';
+
+    $url = "https://api.bybit.com/v5/market/kline?category=spot&symbol=BTCUSDT&interval={$bybitInterval}&limit={$limit}";
+    
+    $ch = curl_init($url);
+    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+    curl_setopt($ch, CURLOPT_USERAGENT, 'Mozilla/5.0');
+    $response = curl_exec($ch);
+    curl_close($ch);
+    
+    $result = json_decode($response, true);
+    
+    // Re-format Bybit data so your JavaScript understands it perfectly
+    if (isset($result['result']['list'])) {
+        $formattedData = [];
+        // Bybit sends newest first, we reverse it for the chart
+        foreach (array_reverse($result['result']['list']) as $k) {
+            $formattedData[] = [
+                (int)$k[0], // time
+                (float)$k[1], // open
+                (float)$k[2], // high
+                (float)$k[3], // low
+                (float)$k[4], // close
+                (float)$k[5]  // volume
+            ];
+        }
+        header('Content-Type: application/json');
+        echo json_encode($formattedData);
+    } else {
+        echo json_encode([]); // Fail safely
+    }
+    exit;
 }
+
 if (isset($_GET['action']) && $_GET['action'] === 'analyze') {
     $engine = new FFB_Quant_Engine(); echo json_encode($engine->analyze()); exit;
 }
@@ -895,11 +935,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                     const data = await response.json();
                     if (!Array.isArray(data)) throw new Error("Invalid data");
                     chartData = data.map(c => ({ time: c[0], open: parseFloat(c[1]), high: parseFloat(c[2]), low: parseFloat(c[3]), close: parseFloat(c[4]), volume: parseFloat(c[5]) }));
-                    if(chartData.length > 0) {
+                     if(chartData.length > 0) {
                         currentPrice = chartData[chartData.length - 1].close;
                         updatePriceUI(currentPrice);
+                        resizeCanvas(); // Forces the canvas to size correctly on mobile
                         drawChart();
-                    }
+                    } 
                     connectWebSocket();
                     calculateRisk();
                     startAllBinaryTimers();
