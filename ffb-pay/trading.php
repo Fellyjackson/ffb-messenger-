@@ -748,6 +748,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                             <span style="font-size: 11px; background: var(--accent-gold); color: #000; padding: 2px 8px; border-radius: 4px; font-weight: bold;">90% Payout</span>
                         </div>
                         
+                        <!-- ACTIVE TRADES CONTAINER -->
                         <div id="active-trades-container">
                             <?php if (!empty($_SESSION['open_binary'])): ?>
                                 <?php foreach ($_SESSION['open_binary'] as $tradeId => $bet): ?>
@@ -939,9 +940,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                     ctx.fillRect(x - candleWidth/2, height - volHeight, candleWidth, volHeight);
                 });
 
+                // --- DRAW CURRENT PRICE LINE ---
                 const currentY = padding + ((maxPrice - currentPrice) / priceRange) * (chartHeight - padding*2);
                 ctx.beginPath(); ctx.setLineDash([5, 5]); ctx.strokeStyle = '#f3ba2f'; ctx.moveTo(0, currentY); ctx.lineTo(width, currentY); ctx.stroke(); ctx.setLineDash([]); 
 
+                // --- DRAW MULTIPLE BINARY ENTRY LINES ---
                 if (Object.keys(openBinaries).length > 0) {
                     Object.values(openBinaries).forEach(binary => {
                         const entryY = padding + ((maxPrice - binary.entry_price) / priceRange) * (chartHeight - padding*2);
