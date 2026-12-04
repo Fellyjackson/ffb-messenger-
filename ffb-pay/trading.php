@@ -1093,28 +1093,42 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 } catch (e) { console.error("AI Error:", e); }
             }
 
-            window.updateAllBinaryPnL = function(price) {
-                if (Object.keys(openBinaries).length === 0) return;
-                Object.values(openBinaries).forEach(binary => {
-                    const pnlEl = document.getElementById('binary-pnl-' + binary.id);
-                    if (!pnlEl) return;
+            window.updateBinaryPnL = function(price) {
+                if (!openBinary || !document.getElementById('binary-pnl')) return;
+                const pnlEl = document.getElementById('binary-pnl');
+
+                // 1. Check if we are currently winning
+                let isWinning = (openBinary.direction === 'CALL' && price > openBinary.entry_price) || 
+                                (openBinary.direction === 'PUT' && price < openBinary.entry_price);
+
+                // 2. Calculate how far the price has moved in percentage
+                let priceDiffPercent = ((price - openBinary.entry_price) / openBinary.entry_price) * 100;
+                if (openBinary.direction === 'PUT') { priceDiffPercent = -priceDiffPercent; }
+
+                // 3. The multiplier controls how fast the money moves up/down
+                // (100 makes it scale nicely so you see cents moving)
+                let priceMovementValue = openBinary.stake * (Math.abs(priceDiffPercent) * 100);
+
+                if (isWinning) {
+                    // WINNING: Base 90% profit + the price movement
+                    let currentProfit = (openBinary.stake * 0.9) + priceMovementValue; 
+                    let totalPayout = openBinary.stake + currentProfit;
                     
-                    let isWinning = (binary.direction === 'CALL' && price > binary.entry_price) || (binary.direction === 'PUT' && price < binary.entry_price);
-                    let priceDiffPercent = ((price - binary.entry_price) / binary.entry_price) * 100;
-                    if (binary.direction === 'PUT') { priceDiffPercent = -priceDiffPercent; }
-                    let profit = 0;
+                    pnlEl.innerText = `Cash Out: +$${totalPayout.toFixed(2)}`;
+                    pnlEl.className = 'live-pnl text-green';
+                } else {
+                    // LOSING: Deduct the price movement from your stake
+                    let currentLoss = priceMovementValue;
+                    let totalPayout = openBinary.stake - currentLoss;
                     
-                    if (isWinning) {
-                        profit = (binary.stake * 0.9) + (binary.stake * (Math.abs(priceDiffPercent) * 100)); 
-                        pnlEl.innerText = `Cash Out: +$${profit.toFixed(2)}`;
-                        pnlEl.className = 'live-pnl text-green';
-                    } else {
-                        profit = (binary.stake * -1) + (binary.stake * (Math.abs(priceDiffPercent) * 100));
-                        if (profit < (binary.stake * -1)) profit = binary.stake * -1;
-                        pnlEl.innerText = `Cash Out: -$${Math.abs(profit).toFixed(2)}`;
-                        pnlEl.className = 'live-pnl text-red';
-                    }
-                });
+                    // Don't let it drop below $0.00
+                    if (totalPayout < 0) totalPayout = 0;
+
+                    // This will show something like "$8.50" and dropping
+                    pnlEl.innerText = `Cash Out: $${totalPayout.toFixed(2)}`;
+                    pnlEl.className = 'live-pnl text-red';
+                }
+            });
             }
 
             window.executeBinary = function(action) {
