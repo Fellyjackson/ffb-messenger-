@@ -341,25 +341,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         if (isset($_SESSION['open_binary'][$tradeId])) {
             $bet = $_SESSION['open_binary'][$tradeId]; 
             
-            // We use the stored btc_amount from when the trade was opened
-            $btcToSell = $bet['btc_amount'];
+            // 1. Fetch the ACTUAL live BTC balance from Bybit to avoid precision errors
+            $liveBal = getBybitBalance($isDemo);
+            $btcToSell = $liveBal ? $liveBal['btc'] : $bet['btc_amount'];
             
-            // Send the real sell order
-            $sellResult = executeBybitSpot("Sell", ($btcToSell * $current_price), $current_price, $isDemo);
-            
-            if ($sellResult['success']) {
-                // Calculate real payout based on current price
-                $usd_earned = $btcToSell * $current_price;
-                $profit = $usd_earned - $bet['stake'];
+            // 2. Format precisely for Bybit (6 decimals)
+            $btcToSell = number_format((float)$btcToSell, 6, '.', '');
+
+            if ($btcToSell <= 0) {
+                 $message = "No BTC balance to sell."; $messageType = "error";
+            } else {
+                // 3. Send the sell order
+                $sellResult = executeBybitSpot("Sell", ($btcToSell * $current_price), $current_price, $isDemo);
                 
-                $_SESSION['usd_balance'] += $usd_earned; 
-                unset($_SESSION['open_binary'][$tradeId]); 
-                
-                $message = "Cashed Out! PnL: $" . number_format($profit, 2); 
-                $messageType = "success";
-            } else { 
-                $message = "Failed to sell: " . $sellResult['message']; 
-                $messageType = "error"; 
+                if ($sellResult['success']) {
+                    $usd_earned = $btcToSell * $current_price;
+                    $profit = $usd_earned - $bet['stake'];
+                    
+                    $_SESSION['usd_balance'] += $usd_earned; 
+                    unset($_SESSION['open_binary'][$tradeId]); 
+                    
+                    $message = "Cashed Out! PnL: $" . number_format($profit, 2); 
+                    $messageType = "success";
+                } else { 
+                    $message = "Failed to sell: " . $sellResult['message']; 
+                    $messageType = "error"; 
+                }
             }
         } else {
             $message = "Trade not found."; $messageType = "error";
