@@ -24,20 +24,18 @@ if (session_status() === PHP_SESSION_NONE) {
 // === FORCE RESET ===
 if (isset($_GET['reset'])) {
     session_destroy();
+    if(file_exists(__DIR__ . '/ffb_terminal.db')) { unlink(__DIR__ . '/ffb_terminal.db'); }
     header("Location: index.php");
     exit;
 }
 
-// === MODE SWITCHER LOGIC (FIXED) ===
+// === MODE SWITCHER LOGIC ===
 if (isset($_GET['toggle_mode'])) {
     $_SESSION['is_demo'] = !($_SESSION['is_demo'] ?? true);
-    
-    // CRITICAL FIX: Wipe balances instantly so data doesn't get stuck
     $_SESSION['usd_balance'] = 0.00; 
     $_SESSION['btc_balance'] = 0.00000000;
     $_SESSION['open_binary'] = []; 
     $_SESSION['last_balance_fetch'] = 0;
-    
     header("Location: index.php");
     exit;
 }
@@ -51,13 +49,9 @@ try {
     $db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
     $db->exec("CREATE TABLE IF NOT EXISTS trades (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        type TEXT,
-        entry_price REAL,
-        amount_btc REAL,
-        status TEXT DEFAULT 'OPEN',
-        pnl REAL DEFAULT 0,
-        created_at TEXT,
-        closed_at TEXT
+        type TEXT, entry_price REAL, amount_btc REAL,
+        status TEXT DEFAULT 'OPEN', pnl REAL DEFAULT 0,
+        created_at TEXT, closed_at TEXT
     )");
 } catch (Exception $e) {}
 
@@ -78,27 +72,29 @@ $isDemo = $_SESSION['is_demo'];
 // ==========================================
 // 3. BYBIT BALANCE FETCHER
 // ==========================================
-function getBybitBalance($isDemo) {
-  if ($isDemo) {
-        // YOUR HARDCODED DEMO KEYS
+function getBybitBalance($isDemo, $debug = false) {
+    if ($isDemo) {
         $apiKey = "EBQkq19d1Pqu2fqF4f";
         $apiSecret = "tDjC3pTXp0jdk1rUUB3Sv1Zybtn4dJ202Twk";
         $baseUrl = "https://api-demo.bybit.com";
     } else {
-        // YOUR REAL KEYS FROM .ENV
         $apiKey = $_ENV['BYBIT_API_KEY'] ?? '';
         $apiSecret = $_ENV['BYBIT_SECRET_KEY'] ?? '';
         $baseUrl = "https://api.bybit.com";
     }
 
     if (empty($apiKey) || empty($apiSecret)) {
-        return ['error' => 'Missing API Keys'];
+        return ['error' => 'Missing API Keys in .env file'];
     }
 
     $timeCh = curl_init($baseUrl . "/v5/market/time");
     curl_setopt($timeCh, CURLOPT_RETURNTRANSFER, true);
+    curl_setopt($timeCh, CURLOPT_TIMEOUT, 10);
     $timeResponse = curl_exec($timeCh);
     curl_close($timeCh);
+    
+    if(!$timeResponse) return ['error' => 'cURL Error: Unable to reach Bybit server.'];
+    
     $timeResult = json_decode($timeResponse, true);
     $timestamp = isset($timeResult['time']) ? $timeResult['time'] : round(microtime(true) * 1000);
     
@@ -110,6 +106,7 @@ function getBybitBalance($isDemo) {
     $endpoint = $baseUrl . "/v5/account/wallet-balance?" . $queryString;
     $ch = curl_init($endpoint);
     curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+    curl_setopt($ch, CURLOPT_TIMEOUT, 10);
     curl_setopt($ch, CURLOPT_HTTPHEADER, [
         'X-BAPI-API-KEY: ' . $apiKey, 'X-BAPI-SIGN: ' . $signature,
         'X-BAPI-TIMESTAMP: ' . $timestamp, 'X-BAPI-RECV-WINDOW: ' . $recvWindow,
@@ -117,6 +114,13 @@ function getBybitBalance($isDemo) {
     ]);
     $response = curl_exec($ch);
     curl_close($ch);
+    
+    if($debug) {
+        die("<pre>" . htmlspecialchars($response) . "</pre>");
+    }
+    
+    if(!$response) return ['error' => 'cURL Error: Unable to fetch wallet balance.'];
+    
     $result = json_decode($response, true);
 
     if (isset($result['retCode']) && $result['retCode'] === 0) {
@@ -129,7 +133,14 @@ function getBybitBalance($isDemo) {
         return ['usd' => $usd, 'btc' => $btc];
     }
     
-    return ['error' => 'Bybit API Error: ' . json_encode($result)];
+    return ['error' => 'Bybit API Rejected: ' . ($result['retMsg'] ?? json_encode($result))];
+}
+
+// DEBUG ROUTE
+if (isset($_GET['debug_wallet'])) {
+    echo "<h2>Demo Wallet Debug:</h2>";
+    getBybitBalance(true, true);
+    exit;
 }
 
 $balanceError = null;
@@ -152,6 +163,7 @@ class FFB_Quant_Engine {
         $ch = curl_init("https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval={$interval}&limit={$limit}");
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
         curl_setopt($ch, CURLOPT_USERAGENT, 'Mozilla/5.0');
+        curl_setopt($ch, CURLOPT_TIMEOUT, 10);
         $response = curl_exec($ch);
         curl_close($ch);
         return json_decode($response, true);
@@ -225,7 +237,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 }
 
 // ==========================================
-// 6. REAL BYBIT SPOT TRADING LOGIC (DEMO & LIVE)
+// 6. REAL BYBIT SPOT TRADING LOGIC
 // ==========================================
 function executeBybitSpot($side, $usdtAmount, $currentPrice, $isDemo) {
     if ($isDemo) {
