@@ -127,8 +127,12 @@ function getBybitBalance($isDemo, $debug = false) {
         $usd = 0.00; $btc = 0.00000000;
         $coins = $result['result']['list'][0]['coin'] ?? [];
         foreach ($coins as $coin) {
-            if ($coin['coin'] === 'USDT') { $usd = floatval($coin['walletBalance']); }
-            if ($coin['coin'] === 'BTC') { $btc = floatval($coin['walletBalance']); }
+            if ($coin['coin'] === 'USDT' || $coin['coin'] === 'USDC') { 
+                $usd += floatval($coin['walletBalance']); 
+            }
+            if ($coin['coin'] === 'BTC') { 
+                $btc += floatval($coin['walletBalance']); 
+            }
         }
         return ['usd' => $usd, 'btc' => $btc];
     }
