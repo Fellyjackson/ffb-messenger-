@@ -13,31 +13,58 @@ if (file_exists($envFile)) {
         if ($line === '' || strpos($line, '#') === 0) continue;
         if (strpos($line, '=') === false) continue;
         list($name, $value) = explode('=', $line, 2);
-        $_ENV[trim($name)] = trim($value);
+        $name = trim($name); $value = trim($value);
+        // Strip quotes just in case
+        if (strlen($value) >= 2) {
+            $first = $value[0]; $last = $value[strlen($value)-1];
+            if (($first === '"' && $last === '"') || ($first === "'" && $last === "'")) {
+                $value = substr($value, 1, -1);
+            }
+        }
+        $_ENV[$name] = $value;
     }
 }
 
 if (session_status() === PHP_SESSION_NONE) {
+    session_save_path(sys_get_temp_dir());
     session_start();
 }
 
+// === FORCE RESET ===
 if (isset($_GET['reset'])) {
     session_destroy();
-    header("Location: trading.php"); // FIXED: point to trading.php
+    header("Location: trading.php");
     exit;
 }
 
-// === MODE SWITCHER LOGIC (FIXED) ===
+// === MODE SWITCHER LOGIC ===
 if (isset($_GET['toggle_mode'])) {
+    // Save current state before switching
+    if ($_SESSION['is_demo']) {
+        $_SESSION['demo_usd'] = $_SESSION['usd_balance'];
+        $_SESSION['demo_btc'] = $_SESSION['btc_balance'];
+        $_SESSION['demo_binaries'] = $_SESSION['open_binary'];
+    } else {
+        $_SESSION['live_usd'] = $_SESSION['usd_balance'];
+        $_SESSION['live_btc'] = $_SESSION['btc_balance'];
+    }
+
     $_SESSION['is_demo'] = !($_SESSION['is_demo'] ?? true);
-    $_SESSION['last_balance_fetch'] = 0; 
+
+    // Restore the other state
+    if ($_SESSION['is_demo']) {
+        $_SESSION['usd_balance'] = $_SESSION['demo_usd'] ?? 0.00; 
+        $_SESSION['btc_balance'] = $_SESSION['demo_btc'] ?? 0.00000000;
+        $_SESSION['open_binary'] = $_SESSION['demo_binaries'] ?? [];
+    } else {
+        $_SESSION['usd_balance'] = $_SESSION['live_usd'] ?? 0.00;
+        $_SESSION['btc_balance'] = $_SESSION['live_btc'] ?? 0.00000000;
+        $_SESSION['open_binary'] = []; 
+    }
     
-    // Reset balances so it forces a fresh fetch from the API
-    $_SESSION['usd_balance'] = 0.00; 
-    $_SESSION['btc_balance'] = 0.00000000;
-    $_SESSION['open_binary'] = []; 
-    
-    header("Location: trading.php"); // FIXED: point to trading.php
+    $_SESSION['open_trade'] = null;
+    $_SESSION['last_balance_fetch'] = 0;
+    header("Location: trading.php");
     exit;
 }
 
@@ -64,6 +91,8 @@ if (!isset($_SESSION['usd_balance'])) {
     $_SESSION['chat_history'] = [];
     $_SESSION['last_balance_fetch'] = 0;
     $_SESSION['is_demo'] = true; 
+    $_SESSION['demo_usd'] = 0.00;
+    $_SESSION['live_usd'] = 0.00;
 }
 
 $view = $_GET['view'] ?? 'terminal';
@@ -85,7 +114,7 @@ function getBybitBalance($isDemo) {
     }
 
     if (empty($apiKey) || empty($apiSecret)) {
-        return ['error' => 'Missing API Keys in .env file. Please add BYBIT_DEMO_API_KEY and BYBIT_DEMO_SECRET_KEY.'];
+        return ['error' => 'Missing API Keys in .env file. (Looking for ' . ($isDemo ? 'BYBIT_DEMO' : 'BYBIT') . '_API_KEY)'];
     }
 
     $timeCh = curl_init($baseUrl . "/v5/market/time");
@@ -125,12 +154,11 @@ function getBybitBalance($isDemo) {
     return ['error' => 'Bybit API Error: ' . ($result['retMsg'] ?? json_encode($result))];
 }
 
+$balanceError = null;
 if (time() - $_SESSION['last_balance_fetch'] > 15) {
     $liveBal = getBybitBalance($isDemo);
     if (isset($liveBal['error'])) {
-        echo "<div style='background:red;color:white;padding:20px;font-size:16px;z-index:9999;position:relative;'>";
-        echo "<b>CONNECTION FAILED:</b> " . htmlspecialchars($liveBal['error']);
-        echo "</div>";
+        $balanceError = $liveBal['error'];
     } else if ($liveBal !== null) {
         $_SESSION['usd_balance'] = $liveBal['usd'];
         $_SESSION['btc_balance'] = $liveBal['btc'];
@@ -191,7 +219,35 @@ if (isset($_GET['action']) && $_GET['action'] === 'analyze') {
 }
 
 // ==========================================
-// 5. REAL BYBIT SPOT TRADING LOGIC
+// 5. GROQ CHAT
+// ==========================================
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'chat') {
+    $userMessage = trim($_POST['message']); $currentTf = $_POST['timeframe'] ?? '1m'; 
+    $imageData = $_POST['image_data'] ?? ''; $apiKey = $_ENV['GROQ_API_KEY'] ?? '';
+    if (empty($apiKey)) { echo json_encode(["reply" => "Mr. Felix, please add your Groq API key."]); exit; }
+    
+    $userContent = [];
+    if (!empty($userMessage)) { $userContent[] = ["type" => "text", "text" => $userMessage]; } else if (empty($imageData)) { $userContent[] = ["type" => "text", "text" => "Analyze this chart."]; }
+    if (!empty($imageData)) { $userContent[] = ["type" => "image_url", "image_url" => ["url" => $imageData]]; }
+    
+    $_SESSION['chat_history'][] = ["role" => "user", "content" => $userMessage ?: "[Image Uploaded]"];
+    $systemPrompt = "You are Professor Felix. Address the user as Mr. Felix. Timeframe: {$currentTf}.";
+    
+    $data = [ "model" => "qwen/qwen3.8-27b", "messages" => [["role" => "system", "content" => $systemPrompt], ["role" => "user", "content" => $userContent]], "max_tokens" => 900 ];
+    $ch = curl_init("https://api.groq.com/openai/v1/chat/completions");
+    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true); curl_setopt($ch, CURLOPT_POST, true); curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($data));
+    curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json', 'Authorization: Bearer ' . $apiKey]);
+    $response = curl_exec($ch); curl_close($ch);
+    $result = json_decode($response, true);
+    if (isset($result['choices'][0]['message']['content'])) {
+        $aiReply = $result['choices'][0]['message']['content'];
+        echo json_encode(["reply" => $aiReply]);
+    } else { echo json_encode(["reply" => "Error."]); }
+    exit;
+}
+
+// ==========================================
+// 6. REAL BYBIT SPOT TRADING LOGIC (DEMO & LIVE)
 // ==========================================
 function executeBybitSpot($side, $usdtAmount, $currentPrice, $isDemo) {
     if ($isDemo) {
@@ -204,7 +260,7 @@ function executeBybitSpot($side, $usdtAmount, $currentPrice, $isDemo) {
         $baseUrl = "https://api.bybit.com";
     }
 
-    if (empty($apiKey) || empty($apiSecret)) return ["success" => false, "message" => "Missing API Keys in .env file."];
+    if (empty($apiKey) || empty($apiSecret)) return ["success" => false, "message" => "Missing API Keys"];
     
     $timeResult = json_decode(file_get_contents($baseUrl . "/v5/market/time"), true);
     $timestamp = isset($timeResult['time']) ? $timeResult['time'] : round(microtime(true) * 1000);
@@ -534,6 +590,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 
     <?php else: ?>
         <div class="main-content">
+            <?php if ($balanceError): ?>
+                <div style="background: #f6465d; color: white; padding: 15px; border-radius: 8px; font-weight: bold; margin-bottom: 10px;">
+                    <i class="fas fa-exclamation-triangle"></i> CONNECTION WARNING: <?php echo htmlspecialchars($balanceError); ?>
+                    <br><br>
+                    <a href="?toggle_mode=1" style="color: yellow; text-decoration: underline;">Click here to Switch Modes</a>
+                </div>
+            <?php endif; ?>
+
             <div class="top-bar">
                 <div class="ticker-info">
                     <div class="ticker-symbol"><span class="btc-icon">₿</span> BTC/USDT</div>
@@ -710,6 +774,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                     }
                     connectWebSocket();
                     calculateRisk();
+                    startAllBinaryTimers();
                 } catch (e) { console.error("Data Error:", e); }
             }
 
