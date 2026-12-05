@@ -25,20 +25,32 @@ if (isset($_GET['reset'])) {
     exit;
 }
 
-// === MODE SWITCHER LOGIC ===
+// === MODE SWITCHER LOGIC (FIXED) ===
 if (isset($_GET['toggle_mode'])) {
-    $_SESSION['is_demo'] = !($_SESSION['is_demo'] ?? true);
-    
+    // Save current state before switching
     if ($_SESSION['is_demo']) {
-        $_SESSION['usd_balance'] = 10.00; 
-        $_SESSION['btc_balance'] = 0.00000000;
+        $_SESSION['demo_usd'] = $_SESSION['usd_balance'];
+        $_SESSION['demo_btc'] = $_SESSION['btc_balance'];
+        $_SESSION['demo_binaries'] = $_SESSION['open_binary'];
     } else {
-        $_SESSION['usd_balance'] = 0.00; 
-        $_SESSION['btc_balance'] = 0.00000000;
+        $_SESSION['live_usd'] = $_SESSION['usd_balance'];
+        $_SESSION['live_btc'] = $_SESSION['btc_balance'];
+    }
+
+    $_SESSION['is_demo'] = !($_SESSION['is_demo'] ?? true);
+
+    // Restore the other state
+    if ($_SESSION['is_demo']) {
+        $_SESSION['usd_balance'] = $_SESSION['demo_usd'] ?? 10.00;
+        $_SESSION['btc_balance'] = $_SESSION['demo_btc'] ?? 0.00000000;
+        $_SESSION['open_binary'] = $_SESSION['demo_binaries'] ?? [];
+    } else {
+        $_SESSION['usd_balance'] = $_SESSION['live_usd'] ?? 0.00;
+        $_SESSION['btc_balance'] = $_SESSION['live_btc'] ?? 0.00000000;
+        $_SESSION['open_binary'] = []; // Live binaries start fresh
     }
     
     $_SESSION['open_trade'] = null;
-    $_SESSION['open_binary'] = [];
     $_SESSION['last_balance_fetch'] = 0;
     header("Location: index.php");
     exit;
@@ -71,6 +83,8 @@ if (!isset($_SESSION['usd_balance'])) {
     $_SESSION['chat_history'] = [];
     $_SESSION['last_balance_fetch'] = 0;
     $_SESSION['is_demo'] = true; 
+    $_SESSION['demo_usd'] = 10.00;
+    $_SESSION['live_usd'] = 0.00;
 }
 
 $view = $_GET['view'] ?? 'terminal';
@@ -335,7 +349,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         if (isset($_SESSION['open_binary'][$tradeId])) {
             $bet = $_SESSION['open_binary'][$tradeId]; 
             
-            // BULLETPROOF DEMO MODE LOGIC
             if ($isDemo) {
                 $currentValue = $bet['btc_amount'] * $current_price;
                 $profit = $currentValue - $bet['stake'];
@@ -344,7 +357,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 $message = "DEMO CASHED OUT! PnL: $" . number_format($profit, 2); 
                 $messageType = "success";
             } 
-            // LIVE MODE LOGIC
             else {
                 $btcToSell = number_format((float)$bet['btc_amount'], 6, '.', '');
                 $sellResult = executeBybitSpot("Sell", ($btcToSell * $current_price), $current_price, $isDemo);
@@ -499,11 +511,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 
     <div class="sidebar">
         <div class="sidebar-logo">F</div>
-        <a href="index.php" class="nav-item active"><i class="fas fa-chart-line"></i></a>
-        <a href="?view=markets" class="nav-item"><i class="fas fa-globe"></i></a>
-        <a href="?view=portfolio" class="nav-item"><i class="fas fa-wallet"></i></a>
-        <a href="?view=journal" class="nav-item"><i class="fas fa-book"></i></a>
-        <a href="?page=ai_chat" class="nav-item"><i class="fas fa-graduation-cap"></i></a>
+        <a href="index.php" class="nav-item <?php echo ($view === 'terminal' && $page !== 'ai_chat') ? 'active' : ''; ?>"><i class="fas fa-chart-line"></i></a>
+        <a href="?view=markets" class="nav-item <?php echo ($view === 'markets') ? 'active' : ''; ?>"><i class="fas fa-globe"></i></a>
+        <a href="?view=portfolio" class="nav-item <?php echo ($view === 'portfolio') ? 'active' : ''; ?>"><i class="fas fa-wallet"></i></a>
+        <a href="?view=journal" class="nav-item <?php echo ($view === 'journal') ? 'active' : ''; ?>"><i class="fas fa-book"></i></a>
+        <a href="?page=ai_chat" class="nav-item <?php echo ($page === 'ai_chat') ? 'active' : ''; ?>"><i class="fas fa-graduation-cap"></i></a>
+        <a href="?view=settings" class="nav-item <?php echo ($view === 'settings') ? 'active' : ''; ?>" title="Settings"><i class="fas fa-cog"></i></a>
     </div>
 
     <?php if ($page === 'ai_chat'): ?>
@@ -528,8 +541,88 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             </div>
         </div>
 
-    <?php elseif ($view === 'markets' || $view === 'portfolio' || $view === 'journal'): ?>
-        <div class="main-content"><div class="panel"><h2>View: <?php echo $view; ?></h2><a href="index.php" class="btn" style="margin-top: 20px;">Go Back</a></div></div>
+    <?php elseif ($view === 'markets'): ?>
+        <div class="main-content">
+            <div class="panel">
+                <h2 class="page-header"><i class="fas fa-globe text-blue"></i> Market Radar</h2>
+                <div class="market-grid">
+                    <div class="market-card" style="background: var(--bg-hover); padding: 20px; border-radius: 12px; display: flex; justify-content: space-between;">
+                        <div><div style="font-weight:bold; font-size:16px;">BTC/USDT</div><div class="text-muted" style="font-size:12px;">Bitcoin</div></div>
+                        <div class="text-green" style="font-family:var(--font-mono); font-size:16px;">$<?php echo number_format($currentPrice ?? 60614.40, 2); ?></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+    <?php elseif ($view === 'portfolio'): ?>
+        <div class="main-content">
+            <div class="panel">
+                <h2 class="page-header"><i class="fas fa-wallet text-green"></i> Portfolio Overview</h2>
+                <div style="border-color: var(--accent-green); padding: 20px 0;">
+                    <div class="panel-title">Total Estimated Value (Equity)</div>
+                    <div style="font-size: 36px; font-family: var(--font-mono); font-weight: bold; margin-top: 10px;" class="text-green">
+                        $<?php echo number_format($_SESSION['usd_balance'] + ($_SESSION['btc_balance'] * 60614.40), 2); ?>
+                    </div>
+                </div>
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 15px; margin-top: 20px;">
+                    <div style="background: var(--bg-base); padding: 15px; border-radius: 8px;">
+                        <div style="font-weight:bold; font-size:16px;">USDT Balance</div>
+                        <div style="font-family:var(--font-mono); font-size:16px;">$<?php echo number_format($_SESSION['usd_balance'], 2); ?></div>
+                    </div>
+                    <div style="background: var(--bg-base); padding: 15px; border-radius: 8px;">
+                        <div style="font-weight:bold; font-size:16px;">BTC Balance</div>
+                        <div style="font-family:var(--font-mono); font-size:16px;"><?php echo number_format($_SESSION['btc_balance'], 6); ?> BTC</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+    <?php elseif ($view === 'journal'): ?>
+        <div class="main-content">
+            <div class="panel">
+                <h2 class="page-header"><i class="fas fa-book text-gold"></i> Trade Journal (Live DB)</h2>
+                <?php 
+                $stmt = $db->query("SELECT * FROM trades ORDER BY id DESC LIMIT 50");
+                $trades = $stmt->fetchAll(PDO::FETCH_ASSOC);
+                if (empty($trades)): 
+                ?>
+                    <div style="text-align: center; color: var(--text-muted); padding: 20px;">No trades taken yet.</div>
+                <?php else: ?>
+                    <table style="width: 100%; border-collapse: collapse; margin-top: 10px;">
+                        <thead><tr style="text-align: left; color: var(--text-muted); font-size: 12px;"><th>Time</th><th>Type</th><th>Entry</th><th>Amount</th><th>PnL</th><th>Status</th></tr></thead>
+                        <tbody>
+                            <?php foreach ($trades as $log): ?>
+                            <tr style="border-bottom: 1px solid var(--border-color);">
+                                <td style="padding: 10px;"><?php echo date('H:i', strtotime($log['created_at'])); ?></td>
+                                <td style="padding: 10px; font-weight: bold;"><?php echo $log['type']; ?></td>
+                                <td style="padding: 10px;">$<?php echo number_format($log['entry_price'], 2); ?></td>
+                                <td style="padding: 10px;"><?php echo number_format($log['amount_btc'], 6); ?></td>
+                                <td style="padding: 10px;" class="<?php echo ($log['pnl'] >= 0) ? 'text-green' : 'text-red'; ?>"><?php echo ($log['pnl'] >= 0 ? '+' : '') . number_format($log['pnl'], 2); ?></td>
+                                <td style="padding: 10px;"><?php echo $log['status']; ?></td>
+                            </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                <?php endif; ?>
+            </div>
+        </div>
+
+    <?php elseif ($view === 'settings'): ?>
+        <div class="main-content">
+            <div class="panel">
+                <h2 class="page-header"><i class="fas fa-cog text-muted"></i> Terminal Settings</h2>
+                <div style="padding: 20px 0;">
+                    <h3 style="margin-bottom: 15px; font-size: 16px;">API Integrations</h3>
+                    <label style="display: block; margin-bottom: 8px; color: var(--text-muted); font-size: 12px;">Bybit API Key</label>
+                    <input type="password" style="width: 100%; padding: 12px; background: rgba(0,0,0,0.4); border: 1px solid var(--border-color); border-radius: 8px; color: white; margin-bottom: 15px;" value="••••••••••••••••••••••••••••" readonly>
+                    
+                    <label style="display: block; margin-bottom: 8px; color: var(--text-muted); font-size: 12px;">Groq API Key</label>
+                    <input type="password" style="width: 100%; padding: 12px; background: rgba(0,0,0,0.4); border: 1px solid var(--border-color); border-radius: 8px; color: white; margin-bottom: 15px;" value="••••••••••••••••••••••••••••" readonly>
+                    
+                    <a href="?reset=1" class="btn btn-sell" style="width: auto; padding: 10px 20px; text-decoration: none; display: inline-block;">Force Reset Session</a>
+                </div>
+            </div>
+        </div>
 
     <?php else: ?>
         <!-- TERMINAL UI -->
