@@ -46,21 +46,27 @@ if (isset($_GET['toggle_mode'])) {
 
 // ==========================================
 // 2. DATABASE SETUP (SQLite)
+// Note: InfinityFree does not always support SQLite file creation due to permissions.
+// If this fails on InfinityFree, you will need to switch to MySQL.
 // ==========================================
 $dbFile = __DIR__ . '/ffb_terminal.db';
-$db = new PDO('sqlite:' . $dbFile);
-$db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-
-$db->exec("CREATE TABLE IF NOT EXISTS trades (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    type TEXT,
-    entry_price REAL,
-    amount_btc REAL,
-    status TEXT DEFAULT 'OPEN',
-    pnl REAL DEFAULT 0,
-    created_at TEXT,
-    closed_at TEXT
-)");
+try {
+    $db = new PDO('sqlite:' . $dbFile);
+    $db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+    $db->exec("CREATE TABLE IF NOT EXISTS trades (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        type TEXT,
+        entry_price REAL,
+        amount_btc REAL,
+        status TEXT DEFAULT 'OPEN',
+        pnl REAL DEFAULT 0,
+        created_at TEXT,
+        closed_at TEXT
+    )");
+} catch (Exception $e) {
+    // If DB fails, we continue but DB logging won't work.
+    // error_log("DB Error: " . $e->getMessage());
+}
 
 if (!isset($_SESSION['usd_balance'])) {
     $_SESSION['usd_balance'] = 10.00; 
@@ -235,98 +241,155 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 }
 
 // ==========================================
-// 7. TRADING LOGIC
+// 7. REAL BYBIT SPOT TRADING LOGIC
 // ==========================================
-function executeTrade($side, $qty, $price, $isDemo) {
-    if ($isDemo) { return ["success" => true, "message" => "DEMO EXECUTED!"]; }
+function executeBybitSpot($side, $usdtAmount, $currentPrice, $isDemo) {
+    if ($isDemo) { 
+        $btcAmount = $usdtAmount / $currentPrice;
+        return ["success" => true, "message" => "DEMO EXECUTED! " . round($btcAmount, 6) . " BTC", "btc_amount" => round($btcAmount, 6)]; 
+    }
+    
     $apiKey = $_ENV['BYBIT_API_KEY'] ?? ''; $apiSecret = $_ENV['BYBIT_SECRET_KEY'] ?? '';
     if (empty($apiKey) || empty($apiSecret)) return ["success" => false, "message" => "Missing API Keys"];
     
+    // Get Bybit Server Time
     $timeResult = json_decode(file_get_contents("https://api.bybit.com/v5/market/time"), true);
     $timestamp = isset($timeResult['time']) ? $timeResult['time'] : round(microtime(true) * 1000);
-    $recvWindow = "5000"; $endpoint = "https://api.bybit.com/v5/order/create"; $qtyString = number_format((float)$qty, 6, '.', '');
-    $params = ["category" => "spot", "symbol" => "BTCUSDT", "side" => strtoupper($side), "orderType" => "Market", "qty" => $qtyString];
-    $paramStr = json_encode($params); $signatureStr = $timestamp . $apiKey . $recvWindow . $paramStr; $signature = hash_hmac('sha256', $signatureStr, $apiSecret);
+    $recvWindow = "5000"; 
+    $endpoint = "https://api.bybit.com/v5/order/create"; 
+    
+    // Calculate BTC Quantity
+    $btcAmount = $usdtAmount / $currentPrice;
+    $qtyString = number_format($btcAmount, 6, '.', ''); 
+    
+    $params = [
+        "category" => "spot", 
+        "symbol" => "BTCUSDT", 
+        "side" => strtoupper($side), 
+        "orderType" => "Market", 
+        "qty" => $qtyString
+    ];
+    
+    $paramStr = json_encode($params); 
+    $signatureStr = $timestamp . $apiKey . $recvWindow . $paramStr; 
+    $signature = hash_hmac('sha256', $signatureStr, $apiSecret);
     
     $ch = curl_init($endpoint);
-    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true); curl_setopt($ch, CURLOPT_POST, true); curl_setopt($ch, CURLOPT_POSTFIELDS, $paramStr);
-    curl_setopt($ch, CURLOPT_HTTPHEADER, ['X-BAPI-API-KEY: ' . $apiKey, 'X-BAPI-SIGN: ' . $signature, 'X-BAPI-TIMESTAMP: ' . $timestamp, 'X-BAPI-RECV-WINDOW: ' . $recvWindow, 'Content-Type: application/json']);
-    $response = curl_exec($ch); curl_close($ch); $result = json_decode($response, true);
-    if (isset($result['retCode']) && $result['retCode'] === 0) return ["success" => true, "message" => "LIVE EXECUTED!"];
+    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true); 
+    curl_setopt($ch, CURLOPT_POST, true); 
+    curl_setopt($ch, CURLOPT_POSTFIELDS, $paramStr);
+    curl_setopt($ch, CURLOPT_HTTPHEADER, [
+        'X-BAPI-API-KEY: ' . $apiKey, 'X-BAPI-SIGN: ' . $signature, 
+        'X-BAPI-TIMESTAMP: ' . $timestamp, 'X-BAPI-RECV-WINDOW: ' . $recvWindow, 
+        'Content-Type: application/json'
+    ]);
+    
+    $response = curl_exec($ch); 
+    curl_close($ch); 
+    $result = json_decode($response, true);
+    
+    if (isset($result['retCode']) && $result['retCode'] === 0) {
+        return ["success" => true, "message" => "LIVE EXECUTED! ID: " . $result['result']['orderId'], "btc_amount" => $qtyString];
+    }
     return ["success" => false, "message" => "Bybit Error: " . ($result['retMsg'] ?? 'Unknown')];
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] !== 'chat') {
-    $action = $_POST['action']; $current_price = floatval($_POST['current_price'] ?? 60000);
+    $action = $_POST['action']; 
+    $current_price = floatval($_POST['current_price'] ?? 60000);
+    $trade_amount = floatval($_POST['stake'] ?? 10); 
 
-    if ($action === 'buy' || $action === 'sell') {
-        $trade_amount = floatval($_POST['amount'] ?? 100); 
-        if ($action === 'buy' && $_SESSION['open_trade'] === null && $_SESSION['usd_balance'] >= $trade_amount) {
-            $btc_bought = round($trade_amount / $current_price, 6); 
-            $tradeResult = executeTrade("Buy", $btc_bought, $current_price, $isDemo);
+    if ($action === 'binary_call' || $action === 'buy') {
+        if ($_SESSION['usd_balance'] >= $trade_amount && $trade_amount > 0) {
+            $tradeResult = executeBybitSpot("Buy", $trade_amount, $current_price, $isDemo);
+            
             if ($tradeResult['success']) {
-                $stmt = $db->prepare("INSERT INTO trades (type, entry_price, amount_btc, status, created_at) VALUES ('BUY', ?, ?, 'OPEN', ?)");
-                $stmt->execute([$current_price, $btc_bought, date('Y-m-d H:i:s')]);
-                $db_id = $db->lastInsertId();
-                $_SESSION['usd_balance'] -= $trade_amount; $_SESSION['btc_balance'] += $btc_bought;
-                $_SESSION['open_trade'] = ['entry_price' => $current_price, 'amount_btc' => $btc_bought, 'db_id' => $db_id];
+                $btc_bought = $tradeResult['btc_amount'];
+                $tradeId = uniqid();
+                
+                $_SESSION['usd_balance'] -= $trade_amount; 
+                $_SESSION['btc_balance'] += $btc_bought;
+                
+                $_SESSION['open_binary'][$tradeId] = [
+                    'id' => $tradeId, 
+                    'direction' => 'BUY', 
+                    'entry_price' => $current_price, 
+                    'stake' => $trade_amount, 
+                    'btc_amount' => $btc_bought,
+                    'expiry' => time() + 999999 
+                ];
                 $message = $tradeResult['message']; $messageType = "success";
             } else { $message = $tradeResult['message']; $messageType = "error"; }
-        } elseif ($action === 'sell' && $_SESSION['open_trade'] !== null) {
-            $btc_to_sell = round($_SESSION['btc_balance'], 6);
-            $tradeResult = executeTrade("Sell", $btc_to_sell, $current_price, $isDemo);
+        } else { $message = "Insufficient USDT balance."; $messageType = "error"; }
+    } 
+    elseif ($action === 'binary_put' || $action === 'sell') {
+        if ($_SESSION['btc_balance'] > 0) {
+            $btc_to_sell = $_SESSION['btc_balance'];
+            $tradeResult = executeBybitSpot("Sell", ($btc_to_sell * $current_price), $current_price, $isDemo);
+            
             if ($tradeResult['success']) {
                 $usd_earned = $btc_to_sell * $current_price;
-                $profit = $usd_earned - ($_SESSION['open_trade']['amount_btc'] * $_SESSION['open_trade']['entry_price']);
-                if (isset($_SESSION['open_trade']['db_id'])) {
-                    $stmt = $db->prepare("UPDATE trades SET status = 'CLOSED', pnl = ?, closed_at = ? WHERE id = ?");
-                    $stmt->execute([$profit, date('Y-m-d H:i:s'), $_SESSION['open_trade']['db_id']]);
-                }
-                $_SESSION['usd_balance'] += $usd_earned; $_SESSION['btc_balance'] = 0; $_SESSION['open_trade'] = null;
-                $message = $tradeResult['message'] . " PnL: $" . number_format($profit, 2); $messageType = "success";
+                $_SESSION['usd_balance'] += $usd_earned;
+                $_SESSION['btc_balance'] = 0;
+                $_SESSION['open_binary'] = []; 
+                $message = $tradeResult['message']; $messageType = "success";
             } else { $message = $tradeResult['message']; $messageType = "error"; }
-        } else { $message = "Insufficient funds or trade open."; $messageType = "error"; }
-    }
-    elseif ($action === 'binary_call' || $action === 'binary_put') {
-        $stake = floatval($_POST['stake'] ?? 10);
-        if ($_SESSION['usd_balance'] >= $stake && $stake > 0) {
-            $duration = intval($_POST['duration']); $direction = ($action === 'binary_call') ? 'CALL' : 'PUT';
-            $_SESSION['usd_balance'] -= $stake;
-            $tradeId = uniqid();
-            $_SESSION['open_binary'][$tradeId] = [
-                'id' => $tradeId, 'direction' => $direction, 'entry_price' => $current_price, 
-                'stake' => $stake, 'expiry' => time() + $duration
-            ];
-            $message = "Binary $direction placed!"; $messageType = "success";
-        } else { $message = "Invalid stake or insufficient funds."; $messageType = "error"; }
+        } else { $message = "No BTC to sell."; $messageType = "error"; }
     }
     elseif ($action === 'cash_out_binary') {
         $tradeId = $_POST['trade_id'] ?? '';
         if (isset($_SESSION['open_binary'][$tradeId])) {
-            $bet = $_SESSION['open_binary'][$tradeId]; $locked_payout = floatval($_POST['locked_payout']); 
-            $_SESSION['usd_balance'] += $locked_payout; unset($_SESSION['open_binary'][$tradeId]); 
-            $message = "Cashed Out! Added $" . number_format($locked_payout, 2); $messageType = "success";
+            $bet = $_SESSION['open_binary'][$tradeId]; 
+            $sellResult = executeBybitSpot("Sell", ($bet['btc_amount'] * $current_price), $current_price, $isDemo);
+            
+            if ($sellResult['success']) {
+                $usd_earned = $bet['btc_amount'] * $current_price;
+                $profit = $usd_earned - $bet['stake'];
+                
+                $_SESSION['usd_balance'] += $usd_earned; 
+                unset($_SESSION['open_binary'][$tradeId]); 
+                
+                $message = "Cashed Out! PnL: $" . number_format($profit, 2); 
+                $messageType = "success";
+            } else { $message = "Failed to sell: " . $sellResult['message']; $messageType = "error"; }
         }
     }
     elseif ($action === 'cancel_binary') {
         $tradeId = $_POST['trade_id'] ?? '';
         if (isset($_SESSION['open_binary'][$tradeId])) {
-            $bet = $_SESSION['open_binary'][$tradeId]; $_SESSION['usd_balance'] += $bet['stake']; unset($_SESSION['open_binary'][$tradeId]);
-            $message = "Cancelled. Refunded $" . number_format($bet['stake'], 2); $messageType = "success";
+            $bet = $_SESSION['open_binary'][$tradeId]; 
+            // If in demo, just refund. If live, we must sell it back.
+            if ($isDemo) {
+                $_SESSION['usd_balance'] += $bet['stake']; 
+                unset($_SESSION['open_binary'][$tradeId]);
+                $message = "Cancelled (Demo). Refunded $" . number_format($bet['stake'], 2); $messageType = "success";
+            } else {
+                $sellResult = executeBybitSpot("Sell", ($bet['btc_amount'] * $current_price), $current_price, $isDemo);
+                if ($sellResult['success']) {
+                    $_SESSION['usd_balance'] += ($bet['btc_amount'] * $current_price);
+                    unset($_SESSION['open_binary'][$tradeId]);
+                    $message = "Cancelled. Sold BTC back to USDT."; $messageType = "success";
+                } else {
+                    $message = "Cancel failed: " . $sellResult['message']; $messageType = "error";
+                }
+            }
         }
     }
     elseif ($action === 'resolve_binary') {
+        // In live spot trading, trades don't auto-resolve. But we keep this for demo.
         $tradeId = $_POST['trade_id'] ?? '';
         if (isset($_SESSION['open_binary'][$tradeId])) {
             $bet = $_SESSION['open_binary'][$tradeId];
-            $isWin = ($bet['direction'] === 'CALL' && $current_price > $bet['entry_price']) || ($bet['direction'] === 'PUT' && $current_price < $bet['entry_price']);
+            $isWin = ($bet['direction'] === 'BUY' && $current_price > $bet['entry_price']) || ($bet['direction'] === 'SELL' && $current_price < $bet['entry_price']);
             $payout = $isWin ? ($bet['stake'] * 1.90) : 0;
             $_SESSION['usd_balance'] += $payout; unset($_SESSION['open_binary'][$tradeId]);
             $message = $isWin ? "WIN!" : "LOSS."; $messageType = $isWin ? "success" : "error";
         }
     }
+    
     if (isset($_POST['ajax'])) {
-        header('Content-Type: application/json'); echo json_encode(["success" => ($messageType === "success"), "message" => $message]); exit;
+        header('Content-Type: application/json'); 
+        echo json_encode(["success" => ($messageType === "success"), "message" => $message]); exit;
     }
 }
 ?>
@@ -502,8 +565,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 <div class="right-column">
                     <div class="panel binary-panel">
                         <div class="panel-header">
-                            <div class="panel-title"><i class="fas fa-bolt"></i> Binary Options</div>
-                            <span style="font-size: 11px; background: var(--accent-gold); color: #000; padding: 2px 8px; border-radius: 4px; font-weight: bold;">90% Payout</span>
+                            <div class="panel-title"><i class="fas fa-bolt"></i> Spot Quick Trade</div>
+                            <!-- Removed 90% Payout Badge -->
                         </div>
                         
                         <div id="active-trades-container">
@@ -516,8 +579,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                                             <?php echo $bet['direction']; ?> @ $<?php echo number_format($bet['entry_price'], 2); ?>
                                         </div>
                                         <div class="live-pnl" id="binary-pnl-<?php echo $tradeId; ?>">Cash Out: $0.00</div>
-                                        <div class="timer-display" id="binary-timer-<?php echo $tradeId; ?>" data-expiry="<?php echo $bet['expiry']; ?>" data-id="<?php echo $tradeId; ?>">00:00</div>
-                                        <button class="btn btn-gold" style="width:100%; padding: 12px; font-size: 16px; background: var(--accent-gold); color: black; font-weight: bold;" onclick="cashOutBinary('<?php echo $tradeId; ?>')">CASH OUT NOW</button>
+                                        <!-- Removed Timer -->
+                                        <button class="btn btn-gold" style="width:100%; padding: 12px; font-size: 16px; background: var(--accent-gold); color: black; font-weight: bold; margin-top: 10px;" onclick="cashOutBinary('<?php echo $tradeId; ?>')">CASH OUT NOW</button>
                                     </div>
                                 <?php endforeach; ?>
                             <?php endif; ?>
@@ -526,21 +589,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                         <div id="binary-form-area">
                             <div class="binary-controls">
                                 <div class="binary-input-group">
-                                    <label>Duration</label>
-                                    <select id="binary-duration">
-                                        <option value="60">1 Minute</option>
-                                        <option value="300">5 Minutes</option>
-                                        <option value="3600">1 Hour</option>
+                                    <label>Order Type</label>
+                                    <select id="trade-type" style="padding: 12px; background: rgba(0,0,0,0.4); border: 1px solid var(--border-color); color: white; border-radius: 8px;">
+                                        <option value="Market">Market (Instant)</option>
                                     </select>
                                 </div>
                                 <div class="binary-input-group">
-                                    <label>Investment ($)</label>
-                                    <input type="number" id="binary-stake" value="10" min="1" placeholder="Stake">
+                                    <label>Amount (USDT)</label>
+                                    <input type="number" id="binary-stake" value="10" min="1" placeholder="USDT Amount">
                                 </div>
                             </div>
                             <div class="binary-actions">
-                                <button class="btn-binary-call" onclick="executeBinary('binary_call')">CALL <i class="fas fa-arrow-up"></i></button>
-                                <button class="btn-binary-put" onclick="executeBinary('binary_put')">PUT <i class="fas fa-arrow-down"></i></button>
+                                <button class="btn-binary-call" onclick="executeBinary('binary_call')">BUY / LONG <i class="fas fa-arrow-up"></i></button>
+                                <button class="btn-binary-put" onclick="executeBinary('binary_put')">SELL / SHORT <i class="fas fa-arrow-down"></i></button>
                             </div>
                         </div>
                     </div>
@@ -703,10 +764,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                     Object.values(openBinaries).forEach(binary => {
                         const entryY = padding + ((maxPrice - binary.entry_price) / priceRange) * (chartHeight - padding*2);
                         ctx.beginPath(); ctx.setLineDash([]); 
-                        ctx.strokeStyle = binary.direction === 'CALL' ? '#2962ff' : '#f6465d'; 
+                        ctx.strokeStyle = binary.direction === 'BUY' ? '#2962ff' : '#f6465d'; 
                         ctx.lineWidth = 2; ctx.moveTo(0, entryY); ctx.lineTo(width, entryY); ctx.stroke();
                         ctx.fillStyle = ctx.strokeStyle; ctx.font = 'bold 10px Inter';
-                        ctx.fillText((binary.direction === 'CALL' ? 'CALL: $' : 'PUT: $') + binary.entry_price.toFixed(2), 10, entryY - 5);
+                        ctx.fillText((binary.direction === 'BUY' ? 'BUY: $' : 'SELL: $') + binary.entry_price.toFixed(2), 10, entryY - 5);
                     });
                 }
             }
@@ -759,7 +820,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 document.getElementById('total-equity').innerText = '$' + equity.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
             }
 
-            // --- THE DYNAMIC CASH OUT MATH ---
+            // --- THE REAL SPOT CASH OUT MATH ---
             window.updateBinaryPnL = function(price) {
                 if (Object.keys(openBinaries).length === 0) return;
 
@@ -767,107 +828,64 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                     const pnlEl = document.getElementById('binary-pnl-' + binary.id);
                     if (!pnlEl) return;
 
-                    // 1. Check if we are winning
-                    let isWinning = (binary.direction === 'CALL' && price > binary.entry_price) || 
-                                    (binary.direction === 'PUT' && price < binary.entry_price);
+                    // Calculate the REAL current value of the BTC held
+                    let currentValue = binary.btc_amount * price; 
+                    let profit = currentValue - binary.stake;
 
-                    // 2. Calculate exactly how far the price moved in percentage
-                    let priceDiffPercent = ((price - binary.entry_price) / binary.entry_price) * 100;
-                    if (binary.direction === 'PUT') { priceDiffPercent = -priceDiffPercent; }
-
-                    // 3. REALISTIC SCALING:
-                    // We scale the movement so a typical 0.5% move pushes the payout near the max 90%.
-                    // (You can tweak the multiplier '180' to make it hit the 90% cap faster or slower)
-                    let scaledMovement = Math.min(0.90, Math.abs(priceDiffPercent) * 180); 
-
-                    if (isWinning) {
-                        // If winning: Start at 0% profit, scale UP to 90% max.
-                        let currentProfit = binary.stake * scaledMovement; 
-                        let totalPayout = binary.stake + currentProfit;
-                        
-                        pnlEl.innerText = `Cash Out: +$${totalPayout.toFixed(2)}`;
+                    if (profit >= 0) {
+                        pnlEl.innerText = `Cash Out: +$${currentValue.toFixed(2)}`;
                         pnlEl.className = 'live-pnl text-green';
                     } else {
-                        // If losing: The payout drops from 100% of stake down to a minimum of 20%.
-                        // (Real platforms almost never let you cash out for $0.00. They usually leave you with a tiny fraction).
-                        let remainingStakePercent = 1.0 - scaledMovement;
-                        
-                        // Cap the minimum cashout at 20% of the stake so it looks realistic
-                        if (remainingStakePercent < 0.20) remainingStakePercent = 0.20;
-
-                        let totalPayout = binary.stake * remainingStakePercent;
-                        
-                        pnlEl.innerText = `Cash Out: $${totalPayout.toFixed(2)}`;
+                        pnlEl.innerText = `Cash Out: $${currentValue.toFixed(2)}`;
                         pnlEl.className = 'live-pnl text-red';
                     }
                 });
             };
 
             window.executeBinary = function(action) {
-                const duration = document.getElementById('binary-duration').value;
                 const stake = document.getElementById('binary-stake').value;
                 const formData = new FormData();
                 formData.append('action', action); formData.append('current_price', currentPrice);
-                formData.append('duration', duration); formData.append('stake', stake);
+                formData.append('stake', stake);
                 formData.append('ajax', '1');
-                fetch('index.php', { method: 'POST', body: formData }).then(res => res.json()).then(data => { if (data.success) window.location.reload(); else alert(data.message); });
+                fetch('index.php', { method: 'POST', body: formData }).then(res => res.json()).then(data => { 
+                    if (data.success) window.location.reload(); 
+                    else alert(data.message); 
+                });
             }
 
             window.cashOutBinary = function(tradeId) {
-                const pnlText = document.getElementById('binary-pnl-' + tradeId).innerText;
-                const match = pnlText.match(/([+-])\$([0-9.]+)/);
-                if (!match) return alert("Calculating...");
-                const sign = match[1];
-                const value = parseFloat(match[2]);
-                const profit = sign === '+' ? value : -value;
-                const locked_payout = openBinaries[tradeId].stake + profit;
-                
+                if (!confirm("Are you sure you want to sell your BTC at market price?")) return;
                 const formData = new FormData();
-                formData.append('action', 'cash_out_binary'); formData.append('trade_id', tradeId);
-                formData.append('current_price', currentPrice); formData.append('locked_payout', locked_payout); formData.append('ajax', '1');
-                fetch('index.php', { method: 'POST', body: formData }).then(res => res.json()).then(data => { alert(data.message); window.location.reload(); });
+                formData.append('action', 'cash_out_binary'); 
+                formData.append('trade_id', tradeId);
+                formData.append('current_price', currentPrice); 
+                formData.append('ajax', '1');
+                fetch('index.php', { method: 'POST', body: formData }).then(res => res.json()).then(data => { 
+                    alert(data.message); window.location.reload(); 
+                });
             }
 
             window.cancelBinary = function(tradeId) {
-                if (!confirm("Cancel this trade and refund your stake?")) return;
+                if (!confirm("Are you sure you want to sell this position?")) return;
                 const formData = new FormData();
-                formData.append('action', 'cancel_binary'); formData.append('trade_id', tradeId); formData.append('ajax', '1');
-                fetch('index.php', { method: 'POST', body: formData }).then(res => res.json()).then(data => { alert(data.message); window.location.reload(); });
+                formData.append('action', 'cancel_binary'); 
+                formData.append('trade_id', tradeId); 
+                formData.append('current_price', currentPrice);
+                formData.append('ajax', '1');
+                fetch('index.php', { method: 'POST', body: formData }).then(res => res.json()).then(data => { 
+                    alert(data.message); window.location.reload(); 
+                });
             }
 
             function startAllBinaryTimers() {
-                if (Object.keys(openBinaries).length === 0) return;
+                // We remove the auto-settling timer for Spot trading. 
+                // Trades stay open until you manually cash out.
                 setInterval(() => {
-                    const now = new Date().getTime();
-                    Object.values(openBinaries).forEach(binary => {
-                        const timerEl = document.getElementById('binary-timer-' + binary.id);
-                        if (!timerEl) return;
-                        const expiry = binary.expiry * 1000;
-                        const distance = expiry - now;
-                        
-                        if (distance < 0) { timerEl.innerText = "SETTLING..."; resolveBinary(binary.id); return; }
-                        
-                        const hours = Math.floor((distance % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
-                        const minutes = Math.floor((distance % (1000 * 60 * 60)) / (1000 * 60));
-                        const seconds = Math.floor((distance % (1000 * 60)) / 1000);
-                        
-                        if (hours > 0) {
-                            timerEl.innerText = `${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
-                        } else {
-                            timerEl.innerText = `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
-                        }
-                        
-                        if (currentPrice > 0) updateBinaryPnL(currentPrice);
-                    });
+                    if (currentPrice > 0 && Object.keys(openBinaries).length > 0) {
+                        updateBinaryPnL(currentPrice);
+                    }
                 }, 1000);
-            }
-
-            function resolveBinary(tradeId) {
-                if (!openBinaries[tradeId]) return; 
-                const formData = new FormData();
-                formData.append('action', 'resolve_binary'); formData.append('trade_id', tradeId);
-                formData.append('current_price', currentPrice); formData.append('ajax', '1');
-                fetch('index.php', { method: 'POST', body: formData }).then(res => res.json()).then(data => { alert(data.message); delete openBinaries[tradeId]; window.location.reload(); });
             }
 
             function calculateRisk() {
@@ -880,9 +898,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             window.executeTrade = function(action) {
                 const formData = new FormData();
                 formData.append('action', action); formData.append('current_price', currentPrice);
-                formData.append('amount', document.getElementById('calculated-risk').innerText.split('$')[1]); formData.append('ajax', '1');
+                formData.append('stake', document.getElementById('calculated-risk').innerText.split('$')[1]); 
+                formData.append('ajax', '1');
                 fetch('index.php', { method: 'POST', body: formData }).then(res => res.json()).then(data => {
-                    if (data.success) alert(data.message), window.location.reload(); else alert(data.message);
+                    if (data.success) alert(data.message), window.location.reload(); 
+                    else alert(data.message);
                 });
             }
             
