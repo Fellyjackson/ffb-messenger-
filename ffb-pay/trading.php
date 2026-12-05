@@ -340,10 +340,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         $tradeId = $_POST['trade_id'] ?? '';
         if (isset($_SESSION['open_binary'][$tradeId])) {
             $bet = $_SESSION['open_binary'][$tradeId]; 
-            $sellResult = executeBybitSpot("Sell", ($bet['btc_amount'] * $current_price), $current_price, $isDemo);
+            
+            // We use the stored btc_amount from when the trade was opened
+            $btcToSell = $bet['btc_amount'];
+            
+            // Send the real sell order
+            $sellResult = executeBybitSpot("Sell", ($btcToSell * $current_price), $current_price, $isDemo);
             
             if ($sellResult['success']) {
-                $usd_earned = $bet['btc_amount'] * $current_price;
+                // Calculate real payout based on current price
+                $usd_earned = $btcToSell * $current_price;
                 $profit = $usd_earned - $bet['stake'];
                 
                 $_SESSION['usd_balance'] += $usd_earned; 
@@ -351,7 +357,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 
                 $message = "Cashed Out! PnL: $" . number_format($profit, 2); 
                 $messageType = "success";
-            } else { $message = "Failed to sell: " . $sellResult['message']; $messageType = "error"; }
+            } else { 
+                $message = "Failed to sell: " . $sellResult['message']; 
+                $messageType = "error"; 
+            }
+        } else {
+            $message = "Trade not found."; $messageType = "error";
         }
     }
     elseif ($action === 'cancel_binary') {
@@ -855,16 +866,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             }
 
             window.cashOutBinary = function(tradeId) {
-                if (!confirm("Are you sure you want to sell your BTC at market price?")) return;
-                const formData = new FormData();
-                formData.append('action', 'cash_out_binary'); 
-                formData.append('trade_id', tradeId);
-                formData.append('current_price', currentPrice); 
-                formData.append('ajax', '1');
-                fetch('index.php', { method: 'POST', body: formData }).then(res => res.json()).then(data => { 
-                    alert(data.message); window.location.reload(); 
-                });
+    if (!confirm("Are you sure you want to sell your BTC at market price?")) return;
+    
+    const formData = new FormData();
+    formData.append('action', 'cash_out_binary'); 
+    formData.append('trade_id', tradeId);
+    formData.append('current_price', currentPrice); 
+    formData.append('ajax', '1');
+    
+    fetch('index.php', { method: 'POST', body: formData })
+        .then(res => res.json())
+        .then(data => { 
+            if (data.success) {
+                alert(data.message); 
+                window.location.reload(); 
+            } else {
+                alert("Error: " + data.message); 
             }
+        })
+        .catch(err => alert("Network error: " + err));
+}
 
             window.cancelBinary = function(tradeId) {
                 if (!confirm("Are you sure you want to sell this position?")) return;
