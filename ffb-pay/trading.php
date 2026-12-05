@@ -16,7 +16,10 @@ if (file_exists($envFile)) {
     }
 }
 
-session_start();
+if (session_status() === PHP_SESSION_NONE) {
+    session_save_path(sys_get_temp_dir());
+    session_start();
+}
 
 // === FORCE RESET ===
 if (isset($_GET['reset'])) {
@@ -95,9 +98,10 @@ $isDemo = $_SESSION['is_demo'];
 // 3. BYBIT BALANCE FETCHER (DEMO & LIVE)
 // ==========================================
 function getBybitBalance($isDemo) {
-    if ($isDemo) {
-        $apiKey = $_ENV['BYBIT_DEMO_API_KEY'] ?? '';
-        $apiSecret = $_ENV['BYBIT_DEMO_SECRET_KEY'] ?? '';
+  if ($isDemo) {
+        // TEMPORARY HARDCODE
+        $apiKey = "EBQkq19d1Pqu2fqF4f";
+        $apiSecret = "tDjC3pTXp0jdk1rUUB3Sv1Zybtn4dJ202Twk";
         $baseUrl = "https://api-demo.bybit.com";
     } else {
         $apiKey = $_ENV['BYBIT_API_KEY'] ?? '';
