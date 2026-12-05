@@ -140,6 +140,9 @@ function getBybitBalance($isDemo) {
         }
         return ['usd' => $usd, 'btc' => $btc];
     }
+    // TEMPORARY DEBUG: Show the Bybit error on the screen
+    echo "Bybit API Error: " . json_encode($result); 
+    exit();
     return null;
 }
 
