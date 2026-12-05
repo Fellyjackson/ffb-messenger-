@@ -41,13 +41,13 @@ if (isset($_GET['toggle_mode'])) {
 
     // Restore the other state
     if ($_SESSION['is_demo']) {
-        $_SESSION['usd_balance'] = $_SESSION['demo_usd'] ?? 0.00; // Will be fetched from API
+        $_SESSION['usd_balance'] = $_SESSION['demo_usd'] ?? 0.00; 
         $_SESSION['btc_balance'] = $_SESSION['demo_btc'] ?? 0.00000000;
         $_SESSION['open_binary'] = $_SESSION['demo_binaries'] ?? [];
     } else {
         $_SESSION['usd_balance'] = $_SESSION['live_usd'] ?? 0.00;
         $_SESSION['btc_balance'] = $_SESSION['live_btc'] ?? 0.00000000;
-        $_SESSION['open_binary'] = []; // Live binaries start fresh
+        $_SESSION['open_binary'] = []; 
     }
     
     $_SESSION['open_trade'] = null;
@@ -105,7 +105,9 @@ function getBybitBalance($isDemo) {
         $baseUrl = "https://api.bybit.com";
     }
 
-    if (empty($apiKey) || empty($apiSecret)) return null;
+    if (empty($apiKey) || empty($apiSecret)) {
+        return ['error' => 'Missing API Keys in .env file'];
+    }
 
     $timeCh = curl_init($baseUrl . "/v5/market/time");
     curl_setopt($timeCh, CURLOPT_RETURNTRANSFER, true);
@@ -131,7 +133,6 @@ function getBybitBalance($isDemo) {
     curl_close($ch);
     $result = json_decode($response, true);
 
-    $usd = 0.00; $btc = 0.00000000;
     if (isset($result['retCode']) && $result['retCode'] === 0) {
         $usd = 0.00; $btc = 0.00000000;
         $coins = $result['result']['list'][0]['coin'] ?? [];
@@ -142,19 +143,22 @@ function getBybitBalance($isDemo) {
         return ['usd' => $usd, 'btc' => $btc];
     }
     
-    // TEMPORARY DEBUG: Print Bybit's exact error
-    echo "BYBIT ERROR: " . json_encode($result);
-    exit;
+    // Return the exact error if it fails
+    return ['error' => 'Bybit API Error: ' . json_encode($result)];
 }
 
 if (time() - $_SESSION['last_balance_fetch'] > 15) {
     $liveBal = getBybitBalance($isDemo);
-    if ($liveBal !== null) {
+    if (isset($liveBal['error'])) {
+        // DEBUG: Print the exact error so you can see it on the screen
+        echo "<div style='background:red;color:white;padding:20px;font-size:16px;z-index:9999;position:relative;'>";
+        echo "<b>CONNECTION FAILED:</b> " . htmlspecialchars($liveBal['error']);
+        echo "<br><br><a href='?toggle_mode=1' style='color:yellow;'>Click here to Switch to Live Mode</a>";
+        echo "</div>";
+        exit;
+    } else if ($liveBal !== null) {
         $_SESSION['usd_balance'] = $liveBal['usd'];
         $_SESSION['btc_balance'] = $liveBal['btc'];
-    } else {
-        $_SESSION['usd_balance'] = 0.00;
-        $_SESSION['btc_balance'] = 0.00000000;
     }
     $_SESSION['last_balance_fetch'] = time();
 }
