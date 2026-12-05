@@ -133,6 +133,7 @@ function getBybitBalance($isDemo) {
 
     $usd = 0.00; $btc = 0.00000000;
     if (isset($result['retCode']) && $result['retCode'] === 0) {
+        $usd = 0.00; $btc = 0.00000000;
         $coins = $result['result']['list'][0]['coin'] ?? [];
         foreach ($coins as $coin) {
             if ($coin['coin'] === 'USDT') { $usd = floatval($coin['walletBalance']); }
@@ -140,10 +141,10 @@ function getBybitBalance($isDemo) {
         }
         return ['usd' => $usd, 'btc' => $btc];
     }
-    // TEMPORARY DEBUG: Show the Bybit error on the screen
-    echo "Bybit API Error: " . json_encode($result); 
-    exit();
-    return null;
+    
+    // TEMPORARY DEBUG: Print Bybit's exact error
+    echo "BYBIT ERROR: " . json_encode($result);
+    exit;
 }
 
 if (time() - $_SESSION['last_balance_fetch'] > 15) {
