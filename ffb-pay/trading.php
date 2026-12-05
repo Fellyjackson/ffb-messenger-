@@ -41,7 +41,7 @@ if (isset($_GET['toggle_mode'])) {
 
     // Restore the other state
     if ($_SESSION['is_demo']) {
-        $_SESSION['usd_balance'] = $_SESSION['demo_usd'] ?? 10.00;
+        $_SESSION['usd_balance'] = $_SESSION['demo_usd'] ?? 0.00; // Will be fetched from API
         $_SESSION['btc_balance'] = $_SESSION['demo_btc'] ?? 0.00000000;
         $_SESSION['open_binary'] = $_SESSION['demo_binaries'] ?? [];
     } else {
@@ -76,14 +76,14 @@ try {
 } catch (Exception $e) {}
 
 if (!isset($_SESSION['usd_balance'])) {
-    $_SESSION['usd_balance'] = 10.00; 
+    $_SESSION['usd_balance'] = 0.00; 
     $_SESSION['btc_balance'] = 0.00000000;
     $_SESSION['open_trade'] = null;
     $_SESSION['open_binary'] = []; 
     $_SESSION['chat_history'] = [];
     $_SESSION['last_balance_fetch'] = 0;
     $_SESSION['is_demo'] = true; 
-    $_SESSION['demo_usd'] = 10.00;
+    $_SESSION['demo_usd'] = 0.00;
     $_SESSION['live_usd'] = 0.00;
 }
 
@@ -92,17 +92,20 @@ $page = $_GET['page'] ?? '';
 $isDemo = $_SESSION['is_demo'];
 
 // ==========================================
-// 3. BYBIT BALANCE FETCHER
+// 3. BYBIT BALANCE FETCHER (DEMO & LIVE)
 // ==========================================
 function getBybitBalance($isDemo) {
-    if ($isDemo) return null; 
+    if ($isDemo) {
+        $apiKey = $_ENV['BYBIT_DEMO_API_KEY'] ?? '';
+        $apiSecret = $_ENV['BYBIT_DEMO_SECRET_KEY'] ?? '';
+        $baseUrl = "https://api-demo.bybit.com";
+    } else {
+        $apiKey = $_ENV['BYBIT_API_KEY'] ?? '';
+        $apiSecret = $_ENV['BYBIT_SECRET_KEY'] ?? '';
+        $baseUrl = "https://api.bybit.com";
+    }
 
-    $apiKey = $_ENV['BYBIT_API_KEY'] ?? '';
-    $apiSecret = $_ENV['BYBIT_SECRET_KEY'] ?? '';
     if (empty($apiKey) || empty($apiSecret)) return null;
-
-    $baseUrl = "https://api.bybit.com";
-    $accountType = 'UNIFIED'; 
 
     $timeCh = curl_init($baseUrl . "/v5/market/time");
     curl_setopt($timeCh, CURLOPT_RETURNTRANSFER, true);
@@ -112,11 +115,11 @@ function getBybitBalance($isDemo) {
     $timestamp = isset($timeResult['time']) ? $timeResult['time'] : round(microtime(true) * 1000);
     
     $recvWindow = "20000"; 
-    $endpoint = $baseUrl . "/v5/account/wallet-balance?accountType={$accountType}";
     $queryString = "accountType=UNIFIED";
     $signatureStr = $timestamp . $apiKey . $recvWindow . $queryString;
     $signature = hash_hmac('sha256', $signatureStr, $apiSecret);
 
+    $endpoint = $baseUrl . "/v5/account/wallet-balance?" . $queryString;
     $ch = curl_init($endpoint);
     curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
     curl_setopt($ch, CURLOPT_HTTPHEADER, [
@@ -145,7 +148,7 @@ if (time() - $_SESSION['last_balance_fetch'] > 15) {
     if ($liveBal !== null) {
         $_SESSION['usd_balance'] = $liveBal['usd'];
         $_SESSION['btc_balance'] = $liveBal['btc'];
-    } else if (!$isDemo) {
+    } else {
         $_SESSION['usd_balance'] = 0.00;
         $_SESSION['btc_balance'] = 0.00000000;
     }
@@ -250,21 +253,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 }
 
 // ==========================================
-// 7. REAL BYBIT SPOT TRADING LOGIC
+// 7. REAL BYBIT SPOT TRADING LOGIC (DEMO & LIVE)
 // ==========================================
 function executeBybitSpot($side, $usdtAmount, $currentPrice, $isDemo) {
-    if ($isDemo) { 
-        $btcAmount = $usdtAmount / $currentPrice;
-        return ["success" => true, "message" => "DEMO EXECUTED! " . round($btcAmount, 6) . " BTC", "btc_amount" => round($btcAmount, 6)]; 
+    if ($isDemo) {
+        $apiKey = $_ENV['BYBIT_DEMO_API_KEY'] ?? ''; 
+        $apiSecret = $_ENV['BYBIT_DEMO_SECRET_KEY'] ?? '';
+        $baseUrl = "https://api-demo.bybit.com";
+    } else {
+        $apiKey = $_ENV['BYBIT_API_KEY'] ?? ''; 
+        $apiSecret = $_ENV['BYBIT_SECRET_KEY'] ?? '';
+        $baseUrl = "https://api.bybit.com";
     }
-    
-    $apiKey = $_ENV['BYBIT_API_KEY'] ?? ''; $apiSecret = $_ENV['BYBIT_SECRET_KEY'] ?? '';
+
     if (empty($apiKey) || empty($apiSecret)) return ["success" => false, "message" => "Missing API Keys"];
     
-    $timeResult = json_decode(file_get_contents("https://api.bybit.com/v5/market/time"), true);
+    $timeResult = json_decode(file_get_contents($baseUrl . "/v5/market/time"), true);
     $timestamp = isset($timeResult['time']) ? $timeResult['time'] : round(microtime(true) * 1000);
     $recvWindow = "5000"; 
-    $endpoint = "https://api.bybit.com/v5/order/create"; 
+    $endpoint = $baseUrl . "/v5/order/create"; 
     
     $btcAmount = $usdtAmount / $currentPrice;
     $qtyString = number_format($btcAmount, 6, '.', ''); 
@@ -296,7 +303,7 @@ function executeBybitSpot($side, $usdtAmount, $currentPrice, $isDemo) {
     $result = json_decode($response, true);
     
     if (isset($result['retCode']) && $result['retCode'] === 0) {
-        return ["success" => true, "message" => "LIVE EXECUTED! ID: " . $result['result']['orderId'], "btc_amount" => $qtyString];
+        return ["success" => true, "message" => ($isDemo ? "DEMO EXECUTED!" : "LIVE EXECUTED!") . " ID: " . $result['result']['orderId'], "btc_amount" => $qtyString];
     }
     return ["success" => false, "message" => "Bybit Error: " . ($result['retMsg'] ?? 'Unknown')];
 }
@@ -349,29 +356,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         if (isset($_SESSION['open_binary'][$tradeId])) {
             $bet = $_SESSION['open_binary'][$tradeId]; 
             
-            if ($isDemo) {
-                $currentValue = $bet['btc_amount'] * $current_price;
-                $profit = $currentValue - $bet['stake'];
-                $_SESSION['usd_balance'] += $currentValue; 
+            $btcToSell = number_format((float)$bet['btc_amount'], 6, '.', '');
+            $sellResult = executeBybitSpot("Sell", ($btcToSell * $current_price), $current_price, $isDemo);
+            
+            if ($sellResult['success']) {
+                $usd_earned = $btcToSell * $current_price;
+                $profit = $usd_earned - $bet['stake'];
+                $_SESSION['usd_balance'] += $usd_earned; 
                 unset($_SESSION['open_binary'][$tradeId]); 
-                $message = "DEMO CASHED OUT! PnL: $" . number_format($profit, 2); 
+                $message = ($isDemo ? "DEMO" : "LIVE") . " CASHED OUT! PnL: $" . number_format($profit, 2); 
                 $messageType = "success";
-            } 
-            else {
-                $btcToSell = number_format((float)$bet['btc_amount'], 6, '.', '');
-                $sellResult = executeBybitSpot("Sell", ($btcToSell * $current_price), $current_price, $isDemo);
-                
-                if ($sellResult['success']) {
-                    $usd_earned = $btcToSell * $current_price;
-                    $profit = $usd_earned - $bet['stake'];
-                    $_SESSION['usd_balance'] += $usd_earned; 
-                    unset($_SESSION['open_binary'][$tradeId]); 
-                    $message = "LIVE CASHED OUT! PnL: $" . number_format($profit, 2); 
-                    $messageType = "success";
-                } else { 
-                    $message = "Failed to sell: " . $sellResult['message']; 
-                    $messageType = "error"; 
-                }
+            } else { 
+                $message = "Failed to sell: " . $sellResult['message']; 
+                $messageType = "error"; 
             }
         } else {
             $message = "Error: Trade not found in session."; 
@@ -382,19 +379,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         $tradeId = $_POST['trade_id'] ?? '';
         if (isset($_SESSION['open_binary'][$tradeId])) {
             $bet = $_SESSION['open_binary'][$tradeId]; 
-            if ($isDemo) {
-                $_SESSION['usd_balance'] += $bet['stake']; 
+            $sellResult = executeBybitSpot("Sell", ($bet['btc_amount'] * $current_price), $current_price, $isDemo);
+            if ($sellResult['success']) {
+                $_SESSION['usd_balance'] += ($bet['btc_amount'] * $current_price);
                 unset($_SESSION['open_binary'][$tradeId]);
-                $message = "Cancelled (Demo). Refunded $" . number_format($bet['stake'], 2); $messageType = "success";
+                $message = "Cancelled. Sold BTC back to USDT."; $messageType = "success";
             } else {
-                $sellResult = executeBybitSpot("Sell", ($bet['btc_amount'] * $current_price), $current_price, $isDemo);
-                if ($sellResult['success']) {
-                    $_SESSION['usd_balance'] += ($bet['btc_amount'] * $current_price);
-                    unset($_SESSION['open_binary'][$tradeId]);
-                    $message = "Cancelled. Sold BTC back to USDT."; $messageType = "success";
-                } else {
-                    $message = "Cancel failed: " . $sellResult['message']; $messageType = "error";
-                }
+                $message = "Cancel failed: " . $sellResult['message']; $messageType = "error";
             }
         }
     }
