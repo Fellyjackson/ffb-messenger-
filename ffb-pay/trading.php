@@ -255,9 +255,18 @@ function executeBybitSpot($side, $amount, $currentPrice, $isDemo) {
         $params['qty'] = $qtyString;
         $params['marketUnit'] = "quoteCoin";
     } else {
+        // BULLETPROOF SELL LOGIC
+        // 1. Take the exact BTC amount
+        // 2. Subtract 0.1% to cover the Bybit fee
+        // 3. Force it to exactly 6 decimal places using number_format
         $btcQty = (float)$amount * 0.999;
-        $btcQty = floor($btcQty * 1000000) / 1000000;
-        $qtyString = number_format($btcQty, 6, '.', '');
+        $qtyString = number_format($btcQty, 6, '.', ''); 
+        
+        // If the amount drops to 0 after formatting, don't send the order
+        if ((float)$qtyString <= 0) {
+            return ["success" => false, "message" => "Trade amount too small to sell (below Bybit minimum)."];
+        }
+        
         $params['qty'] = $qtyString;
     }
 
