@@ -141,13 +141,6 @@ function getBybitBalance($isDemo, $debug = false) {
     return ['error' => 'Bybit API Rejected: ' . ($result['retMsg'] ?? json_encode($result))];
 }
 
-// DEBUG ROUTE
-if (isset($_GET['debug_wallet'])) {
-    echo "<h2>Wallet Debug:</h2>";
-    getBybitBalance($isDemo, true);
-    exit;
-}
-
 $balanceError = null;
 if (time() - $_SESSION['last_balance_fetch'] > 15) {
     $liveBal = getBybitBalance($isDemo);
@@ -230,7 +223,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 }
 
 // ==========================================
-// 6. REAL BYBIT SPOT TRADING LOGIC (FIXED)
+// 6. REAL BYBIT SPOT TRADING LOGIC (PERFECTED)
 // ==========================================
 function executeBybitSpot($side, $amount, $currentPrice, $isDemo) {
     $creds = getApiCredentials($isDemo);
@@ -251,14 +244,19 @@ function executeBybitSpot($side, $amount, $currentPrice, $isDemo) {
     ];
 
     if (strtoupper($side) === 'BUY') {
-        // When buying, $amount is USDT. We use quoteCoin to spend exactly this much.
+        // When buying, we spend the exact USDT amount (e.g., $100)
         $qtyString = number_format((float)$amount, 2, '.', '');
         $params['qty'] = $qtyString;
         $params['marketUnit'] = "quoteCoin";
     } else {
-        // When selling, $amount is the BTC quantity.
-        // We apply a 0.1% safety margin to avoid "Insufficient Balance" due to fees.
-        $btcQty = (float)$amount * 0.999; 
+        // When selling, Bybit expects the exact BTC quantity.
+        // We must round it down strictly to 6 decimal places to prevent the "Order value exceeded lower limit" error.
+        // We also subtract a tiny 0.001 safety margin to guarantee we have enough BTC to cover the 0.1% fee.
+        $btcQty = (float)$amount * 0.999;
+        
+        // Floor it to 6 decimals strictly
+        $btcQty = floor($btcQty * 1000000) / 1000000;
+        
         $qtyString = number_format($btcQty, 6, '.', '');
         $params['qty'] = $qtyString;
     }
@@ -300,7 +298,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 ];
                 $message = $tradeResult['message']; $messageType = "success";
             } else { $message = $tradeResult['message']; $messageType = "error"; }
-        } else { $message = "Insufficient USDT balance ($" . number_format($_SESSION['usd_balance'], 2) . " available)."; $messageType = "error"; }
+        } else { $message = "Insufficient USDT balance."; $messageType = "error"; }
     } 
     elseif ($action === 'binary_put' || $action === 'sell') {
         if ($_SESSION['btc_balance'] > 0) {
@@ -901,10 +899,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             window.cashOutBinary = function(tradeId) {
                 if (!confirm("Are you sure you want to cash out this position?")) return;
                 
-                const btn = event.target;
-                const originalText = btn.innerText;
-                btn.innerText = "CASHING OUT...";
-                btn.disabled = true;
+                const box = document.getElementById('trade-box-' + tradeId);
+                const btn = box ? box.querySelector('.btn-gold') : null;
+                
+                let originalText = "CASH OUT NOW";
+                if (btn) {
+                    originalText = btn.innerText;
+                    btn.innerText = "CASHING OUT...";
+                    btn.disabled = true;
+                }
 
                 const formData = new FormData();
                 formData.append('action', 'cash_out_binary'); 
@@ -917,12 +920,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                     .then(data => { 
                         alert(data.message); 
                         if(data.success) { window.location.reload(); } 
-                        else { btn.innerText = originalText; btn.disabled = false; }
+                        else { 
+                            if (btn) { btn.innerText = originalText; btn.disabled = false; }
+                        }
                     })
                     .catch(err => {
                         alert("System Error: " + err);
-                        btn.innerText = originalText;
-                        btn.disabled = false;
+                        if (btn) { btn.innerText = originalText; btn.disabled = false; }
                     });
             }
 
