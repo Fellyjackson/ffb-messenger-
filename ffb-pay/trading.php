@@ -124,11 +124,6 @@ function getBybitBalance($isDemo, $debug = false) {
     $response = curl_exec($ch);
     curl_close($ch);
     
-    if($debug) { 
-        if(!$response) { die("<h3 style='color:red;'>cURL Failed!</h3><pre>Error: " . curl_error($ch) . "</pre>"); } 
-        else { die("<h3 style='color:green;'>Success!</h3><pre>" . htmlspecialchars($response) . "</pre>"); }
-    }
-    
     if(!$response) return ['error' => 'cURL Error: Unable to fetch wallet balance.'];
     
     $result = json_decode($response, true);
@@ -248,12 +243,18 @@ function executeBybitSpot($side, $usdtAmount, $currentPrice, $isDemo) {
     $recvWindow = "20000"; 
     $endpoint = $baseUrl . "/v5/order/create"; 
     
-    $btcAmount = round($usdtAmount / $currentPrice, 6);
-    if ($btcAmount < 0.00001) $btcAmount = 0.00001;
+    // FIX: Use quoteCoin so Bybit spends the exact USDT amount you type
+    $qtyString = number_format((float)$usdtAmount, 2, '.', '');
     
-    $qtyString = number_format($btcAmount, 6, '.', '');
+    $params = [
+        "category" => "spot", 
+        "symbol" => "BTCUSDT", 
+        "side" => strtoupper($side), 
+        "orderType" => "Market", 
+        "qty" => $qtyString,
+        "marketUnit" => "quoteCoin" // This tells Bybit: "The qty is in USDT, not BTC"
+    ];
     
-    $params = ["category" => "spot", "symbol" => "BTCUSDT", "side" => strtoupper($side), "orderType" => "Market", "qty" => $qtyString];
     $paramStr = json_encode($params); 
     $signatureStr = $timestamp . $apiKey . $recvWindow . $paramStr; 
     $signature = hash_hmac('sha256', $signatureStr, $apiSecret);
@@ -264,7 +265,8 @@ function executeBybitSpot($side, $usdtAmount, $currentPrice, $isDemo) {
     $response = curl_exec($ch); curl_close($ch); $result = json_decode($response, true);
     
     if (isset($result['retCode']) && $result['retCode'] === 0) {
-        return ["success" => true, "message" => ($isDemo ? "DEMO" : "LIVE") . " EXECUTED! ID: " . $result['result']['orderId'], "btc_amount" => $qtyString];
+        $btcAmount = round($usdtAmount / $currentPrice, 6);
+        return ["success" => true, "message" => ($isDemo ? "DEMO" : "LIVE") . " EXECUTED! ID: " . $result['result']['orderId'], "btc_amount" => $btcAmount];
     }
     return ["success" => false, "message" => "Bybit Error: " . ($result['retMsg'] ?? 'Unknown')];
 }
