@@ -122,9 +122,20 @@ function getBybitBalance($isDemo, $debug = false) {
         'X-BAPI-SIGN-TYPE: 2', 'Content-Type: application/json'
     ]);
     $response = curl_exec($ch);
+    
+    if($debug) { 
+        if(!$response) {
+            $errNo = curl_errno($ch);
+            $errMsg = curl_error($ch);
+            curl_close($ch);
+            die("<h3 style='color:red;'>cURL Failed! InfinityFree is blocking the connection.</h3><pre>Error Code: $errNo\nError Message: $errMsg</pre>");
+        } else {
+            curl_close($ch);
+            die("<h3 style='color:green;'>Connection Successful! Response from Bybit:</h3><pre>" . htmlspecialchars($response) . "</pre>");
+        }
+    }
     curl_close($ch);
     
-    if($debug) { die("<pre>" . htmlspecialchars($response) . "</pre>"); }
     if(!$response) return ['error' => 'cURL Error: Unable to fetch wallet balance.'];
     
     $result = json_decode($response, true);
@@ -244,9 +255,7 @@ function executeBybitSpot($side, $usdtAmount, $currentPrice, $isDemo) {
     $recvWindow = "20000"; 
     $endpoint = $baseUrl . "/v5/order/create"; 
     
-    // FIX: Calculate actual BTC amount from USDT stake, NOT hardcoded 0.01
     $btcAmount = round($usdtAmount / $currentPrice, 6);
-    // Ensure minimum quantity for Bybit (usually 0.00001 BTC)
     if ($btcAmount < 0.00001) $btcAmount = 0.00001;
     
     $qtyString = number_format($btcAmount, 6, '.', '');
