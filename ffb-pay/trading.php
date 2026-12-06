@@ -108,9 +108,7 @@ function getBybitBalance($isDemo, $debug = false) {
     $timestamp = isset($timeResult['time']) ? $timeResult['time'] : round(microtime(true) * 1000);
     
     $recvWindow = "20000"; 
-    
-    // CHANGE: We now ask for SPOT wallet specifically
-    $queryString = "accountType=SPOT";
+    $queryString = "accountType=UNIFIED";
     $signatureStr = $timestamp . $apiKey . $recvWindow . $queryString;
     $signature = hash_hmac('sha256', $signatureStr, $apiSecret);
 
@@ -126,53 +124,22 @@ function getBybitBalance($isDemo, $debug = false) {
     $response = curl_exec($ch);
     curl_close($ch);
     
+    if($debug) { 
+        if(!$response) { die("<h3 style='color:red;'>cURL Failed!</h3><pre>Error: " . curl_error($ch) . "</pre>"); } 
+        else { die("<h3 style='color:green;'>Success!</h3><pre>" . htmlspecialchars($response) . "</pre>"); }
+    }
+    
     if(!$response) return ['error' => 'cURL Error: Unable to fetch wallet balance.'];
     
     $result = json_decode($response, true);
 
     if (isset($result['retCode']) && $result['retCode'] === 0) {
         $usd = 0.00; $btc = 0.00000000;
-        
-        // Loop through the SPOT balances
-        if (isset($result['result']['list'][0]['coin'])) {
-            $coins = $result['result']['list'][0]['coin'];
-            foreach ($coins as $coin) {
-                if ($coin['coin'] === 'USDT' || $coin['coin'] === 'USDC') { 
-                    $usd += floatval($coin['walletBalance']); 
-                }
-                if ($coin['coin'] === 'BTC') { 
-                    $btc += floatval($coin['walletBalance']); 
-                }
-            }
+        $coins = $result['result']['list'][0]['coin'] ?? [];
+        foreach ($coins as $coin) {
+            if ($coin['coin'] === 'USDT' || $coin['coin'] === 'USDC') { $usd += floatval($coin['walletBalance']); }
+            if ($coin['coin'] === 'BTC') { $btc += floatval($coin['walletBalance']); }
         }
-        
-        // If SPOT is completely empty, we fall back to UNIFIED just in case
-        if ($usd == 0 && $btc == 0) {
-            $queryString = "accountType=UNIFIED";
-            $signatureStr = $timestamp . $apiKey . $recvWindow . $queryString;
-            $signature = hash_hmac('sha256', $signatureStr, $apiSecret);
-            $endpoint = $baseUrl . "/v5/account/wallet-balance?" . $queryString;
-            
-            $ch2 = curl_init($endpoint);
-            curl_setopt($ch2, CURLOPT_RETURNTRANSFER, true);
-            curl_setopt($ch2, CURLOPT_TIMEOUT, 10);
-            curl_setopt($ch2, CURLOPT_HTTPHEADER, [
-                'X-BAPI-API-KEY: ' . $apiKey, 'X-BAPI-SIGN: ' . $signature,
-                'X-BAPI-TIMESTAMP: ' . $timestamp, 'X-BAPI-RECV-WINDOW: ' . $recvWindow,
-                'X-BAPI-SIGN-TYPE: 2', 'Content-Type: application/json'
-            ]);
-            $response2 = curl_exec($ch2);
-            curl_close($ch2);
-            $result2 = json_decode($response2, true);
-            
-            if (isset($result2['result']['list'][0]['coin'])) {
-                foreach ($result2['result']['list'][0]['coin'] as $coin) {
-                    if ($coin['coin'] === 'USDT' || $coin['coin'] === 'USDC') { $usd += floatval($coin['walletBalance']); }
-                    if ($coin['coin'] === 'BTC') { $btc += floatval($coin['walletBalance']); }
-                }
-            }
-        }
-        
         return ['usd' => $usd, 'btc' => $btc];
     }
     
