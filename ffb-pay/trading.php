@@ -216,7 +216,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     
     $_SESSION['chat_history'][] = ["role" => "user", "content" => $userMessage ?: "[Image Uploaded]"];
     
-    // UPGRADED PROMPT
     $systemPrompt = "You are Professor Felix, Mr. Felix's elite quantitative trading advisor and senior software engineer. Address him as Mr. Felix. Keep answers highly intelligent, precise, and actionable. Do not use markdown like ** or #. Use plain text. Current timeframe: {$currentTf}. You are running inside his custom PHP terminal. Analyze market structure, risk management, and help him build his wealth.";
     
     $data = [ "model" => "qwen/qwen3.8-27b", "messages" => array_merge([["role" => "system", "content" => $systemPrompt]], array_slice($_SESSION['chat_history'], -5), [["role" => "user", "content" => $userContent]]), "max_tokens" => 900 ];
@@ -320,7 +319,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 $usd_earned = $bet['btc_amount'] * $current_price;
                 $_SESSION['usd_balance'] += $usd_earned; 
                 unset($_SESSION['open_binary'][$tradeId]); 
-                $message = "CASHED OUT!"; $messageType = "success";
+                $message = "CASHED OUT! Added $" . number_format($usd_earned, 2) . " to balance."; $messageType = "success";
             } else { $message = "Failed: " . $tradeResult['message']; $messageType = "error"; }
         }
     }
@@ -346,7 +345,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="theme-color" content="#060709">
-    <link rel="manifest" href="manifest.json">
     <title>FFB Quant Terminal</title>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
@@ -653,9 +651,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                             <i class="fas <?php echo $isDemo ? 'fa-flask' : 'fa-bolt'; ?>"></i> 
                             Switch to <?php echo $isDemo ? 'LIVE' : 'DEMO'; ?> Account
                         </a>
+                        
+                        <!-- FIXED BOTTOM BUTTONS -->
                         <div class="trade-buttons">
-                            <button class="btn btn-buy" onclick="executeTrade('buy')">BUY / LONG</button>
-                            <button class="btn btn-sell" onclick="executeTrade('sell')">SELL / SHORT</button>
+                            <button class="btn btn-buy" onclick="executeBinary('binary_call')">BUY / LONG</button>
+                            <button class="btn btn-sell" onclick="executeBinary('binary_put')">SELL / SHORT</button>
                         </div>
                     </div>
                 </div>
