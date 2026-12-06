@@ -323,6 +323,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             } else { $message = "Failed: " . $tradeResult['message']; $messageType = "error"; }
         }
     }
+    elseif ($action === 'cancel_binary') {
+        $tradeId = $_POST['trade_id'] ?? '';
+        if (isset($_SESSION['open_binary'][$tradeId])) {
+            $bet = $_SESSION['open_binary'][$tradeId]; 
+            $tradeResult = executeBybitSpot("Sell", $bet['btc_amount'], $current_price, $isDemo);
+            if ($tradeResult['success']) {
+                $_SESSION['usd_balance'] += ($bet['btc_amount'] * $current_price);
+                unset($_SESSION['open_binary'][$tradeId]);
+                $message = "Cancelled. Sold BTC back to USDT."; $messageType = "success";
+            } else { $message = "Cancel failed: " . $tradeResult['message']; $messageType = "error"; }
+        }
+    }
     elseif ($action === 'set_alert') {
         $target = floatval($_POST['target'] ?? 0);
         $condition = $_POST['condition'] ?? 'above';
@@ -345,6 +357,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="theme-color" content="#060709">
+    <link rel="manifest" href="manifest.json">
     <title>FFB Quant Terminal</title>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
@@ -652,7 +665,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                             Switch to <?php echo $isDemo ? 'LIVE' : 'DEMO'; ?> Account
                         </a>
                         
-                        <!-- FIXED BOTTOM BUTTONS -->
                         <div class="trade-buttons">
                             <button class="btn btn-buy" onclick="executeBinary('binary_call')">BUY / LONG</button>
                             <button class="btn btn-sell" onclick="executeBinary('binary_put')">SELL / SHORT</button>
