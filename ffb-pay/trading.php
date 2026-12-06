@@ -706,6 +706,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 drawChart();
             }
 
+          let resizeTimeout;
+            window.addEventListener('resize', () => { 
+                clearTimeout(resizeTimeout); 
+                resizeTimeout = setTimeout(() => {
+                    resizeCanvas();
+                    drawChart();
+                }, 300); 
+            });
+            
+            window.addEventListener('orientationchange', () => {
+                setTimeout(() => {
+                    resizeCanvas();
+                    drawChart();
+                }, 500); 
+            });
+            
             window.changeTimeframe = async function(tf, btnElement) {
                 currentTimeframe = tf;
                 document.querySelectorAll('.tf-btn').forEach(btn => { btn.classList.remove('active'); });
