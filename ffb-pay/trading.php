@@ -138,7 +138,6 @@ function getBybitBalance($isDemo) {
     return ['error' => 'API Rejected'];
 }
 
-// Fetch balance every 15 seconds max
 $balanceError = null;
 if (time() - $_SESSION['last_balance_fetch'] > 15) {
     $liveBal = getBybitBalance($isDemo);
@@ -235,7 +234,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 }
 
 // ==========================================
-// 6. BYBIT SPOT TRADING LOGIC
+// 6. BULLETPROOF BYBIT SPOT TRADING LOGIC
 // ==========================================
 function executeBybitSpot($side, $amount, $currentPrice, $isDemo) {
     $creds = getApiCredentials($isDemo);
@@ -255,18 +254,14 @@ function executeBybitSpot($side, $amount, $currentPrice, $isDemo) {
         $params['qty'] = $qtyString;
         $params['marketUnit'] = "quoteCoin";
     } else {
-        // BULLETPROOF SELL LOGIC
-        // 1. Take the exact BTC amount
-        // 2. Subtract 0.1% to cover the Bybit fee
-        // 3. Force it to exactly 6 decimal places using number_format
-        $btcQty = (float)$amount * 0.999;
+        // BULLETPROOF SELL: Format strictly to 6 decimals.
+        // We subtract 0.2% just to ensure we NEVER hit the "insufficient balance" error from Bybit fees.
+        $btcQty = (float)$amount * 0.998;
         $qtyString = number_format($btcQty, 6, '.', ''); 
         
-        // If the amount drops to 0 after formatting, don't send the order
         if ((float)$qtyString <= 0) {
-            return ["success" => false, "message" => "Trade amount too small to sell (below Bybit minimum)."];
+            return ["success" => false, "message" => "Trade amount too small to sell."];
         }
-        
         $params['qty'] = $qtyString;
     }
 
@@ -716,7 +711,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 drawChart();
             }
 
-          let resizeTimeout;
+            let resizeTimeout;
             window.addEventListener('resize', () => { 
                 clearTimeout(resizeTimeout); 
                 resizeTimeout = setTimeout(() => {
@@ -888,7 +883,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                     const pnlEl = document.getElementById('binary-pnl-' + binary.id);
                     if (!pnlEl) return;
                     
-                    // Current Value = BTC amount * current price
                     let currentValue = binary.btc_amount * price; 
                     let profit = currentValue - binary.stake;
                     
