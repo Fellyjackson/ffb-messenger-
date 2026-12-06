@@ -291,7 +291,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 $_SESSION['btc_balance'] += $btc_bought;
                 $_SESSION['open_binary'][$tradeId] = [
                     'id' => $tradeId, 'direction' => 'BUY', 'entry_price' => $current_price, 
-                    'stake' => $trade_amount, 'btc_amount' => $btc_bought, 'expiry' => time() + 300
+                    'stake' => $trade_amount, 'btc_amount' => $btc_bought
                 ];
                 $message = $tradeResult['message']; $messageType = "success";
             } else { $message = $tradeResult['message']; $messageType = "error"; }
@@ -319,7 +319,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 $usd_earned = $bet['btc_amount'] * $current_price;
                 $_SESSION['usd_balance'] += $usd_earned; 
                 unset($_SESSION['open_binary'][$tradeId]); 
-                $message = "CASHED OUT! Added $" . number_format($usd_earned, 2) . " to balance."; $messageType = "success";
+                $message = "POSITION CLOSED! Added $" . number_format($usd_earned, 2) . " to balance."; $messageType = "success";
             } else { $message = "Failed: " . $tradeResult['message']; $messageType = "error"; }
         }
     }
@@ -405,7 +405,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         
         /* ACTIVE POSITION UI */
         .active-binary-box { background: rgba(243, 186, 47, 0.1); border: 1px solid var(--accent-gold); padding: 15px; border-radius: 12px; text-align: center; font-family: var(--font-mono); position: relative; margin-bottom: 10px;}
-        .timer-display { font-size: 24px; font-weight: bold; color: var(--accent-gold); margin: 5px 0; text-shadow: 0 0 15px rgba(243,186,47,0.5); }
         
         .ai-panel { border: 1px solid rgba(41, 98, 255, 0.2); background: linear-gradient(180deg, #0d111a 0%, var(--bg-panel) 100%); position: relative; overflow: hidden; flex-shrink: 0; }
         .ai-panel::before { content: ''; position: absolute; top: -50px; left: -50px; width: 150px; height: 150px; background: radial-gradient(circle, rgba(41,98,255,0.15) 0%, transparent 70%); border-radius: 50%; }
@@ -601,9 +600,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                                         <div style="font-size: 18px; font-weight: bold; margin-top: 5px;">
                                             <?php echo $bet['direction']; ?> @ $<?php echo number_format($bet['entry_price'], 2); ?>
                                         </div>
-                                        <div class="live-pnl" id="binary-pnl-<?php echo $tradeId; ?>">Cash Out: $0.00</div>
-                                        <div class="timer-display" id="binary-timer-<?php echo $tradeId; ?>" data-expiry="<?php echo $bet['expiry']; ?>" data-id="<?php echo $tradeId; ?>">00:00</div>
-                                        <button class="btn btn-gold" style="width:100%; padding: 12px; font-size: 16px; background: var(--accent-gold); color: black; font-weight: bold;" onclick="cashOutBinary('<?php echo $tradeId; ?>')">CASH OUT NOW</button>
+                                        <div class="live-pnl" id="binary-pnl-<?php echo $tradeId; ?>">Current Value: $0.00</div>
+                                        <button class="btn btn-gold" style="width:100%; padding: 12px; font-size: 16px; background: var(--accent-gold); color: black; font-weight: bold; margin-top: 10px;" onclick="cashOutBinary('<?php echo $tradeId; ?>')">CLOSE POSITION</button>
                                     </div>
                                 <?php endforeach; ?>
                             <?php endif; ?>
@@ -857,46 +855,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 document.getElementById('total-equity').innerText = '$' + equity.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
             }
 
+            // THE UPDATED LIVE SPOT PnL CALCULATOR (NO TIMER)
             window.updateBinaryPnL = function(price) {
                 if (Object.keys(openBinaries).length === 0) return;
                 Object.values(openBinaries).forEach(binary => {
                     const pnlEl = document.getElementById('binary-pnl-' + binary.id);
                     if (!pnlEl) return;
+                    
+                    // Current Value = BTC amount * current price
                     let currentValue = binary.btc_amount * price; 
                     let profit = currentValue - binary.stake;
+                    
                     if (profit >= 0) {
-                        pnlEl.innerText = `Cash Out: +$${currentValue.toFixed(2)}`;
+                        pnlEl.innerText = `Current Value: +$${currentValue.toFixed(2)}`;
                         pnlEl.className = 'live-pnl text-green';
                     } else {
-                        pnlEl.innerText = `Cash Out: $${currentValue.toFixed(2)}`;
+                        pnlEl.innerText = `Current Value: $${currentValue.toFixed(2)}`;
                         pnlEl.className = 'live-pnl text-red';
                     }
                 });
             };
-
-            function startAllBinaryTimers() {
-                setInterval(() => {
-                    if (Object.keys(openBinaries).length === 0) return;
-                    const now = new Date().getTime();
-                    Object.values(openBinaries).forEach(binary => {
-                        const timerEl = document.getElementById('binary-timer-' + binary.id);
-                        if (!timerEl) return;
-                        const expiry = binary.expiry * 1000;
-                        const distance = expiry - now;
-                        if (distance < 0) { timerEl.innerText = "SETTLING..."; return; }
-                        const hours = Math.floor((distance % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
-                        const minutes = Math.floor((distance % (1000 * 60 * 60)) / (1000 * 60));
-                        const seconds = Math.floor((distance % (1000 * 60)) / 1000);
-                        if (hours > 0) {
-                            timerEl.innerText = `${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
-                        } else {
-                            timerEl.innerText = `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
-                        }
-                        if (currentPrice > 0) updateBinaryPnL(currentPrice);
-                    });
-                }, 1000);
-            }
-            startAllBinaryTimers();
 
             window.executeBinary = function(action) {
                 const stake = document.getElementById('binary-stake').value;
@@ -913,11 +891,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             }
 
             window.cashOutBinary = function(tradeId) {
-                if (!confirm("Are you sure you want to cash out this position?")) return;
+                if (!confirm("Are you sure you want to close this spot position?")) return;
                 const box = document.getElementById('trade-box-' + tradeId);
                 const btn = box ? box.querySelector('.btn-gold') : null;
-                let originalText = "CASH OUT NOW";
-                if (btn) { originalText = btn.innerText; btn.innerText = "CASHING OUT..."; btn.disabled = true; }
+                let originalText = "CLOSE POSITION";
+                if (btn) { originalText = btn.innerText; btn.innerText = "CLOSING..."; btn.disabled = true; }
 
                 const formData = new FormData();
                 formData.append('action', 'cash_out_binary'); formData.append('trade_id', tradeId);
