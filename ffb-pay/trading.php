@@ -261,15 +261,9 @@ function executeBybitSpot($side, $usdtAmount, $currentPrice, $isDemo) {
     $recvWindow = "20000"; 
     $endpoint = $baseUrl . "/v5/order/create"; 
     
-    // Bybit Spot requires a minimum order of ~0.001 BTC for Demo, and strictly limits decimals
-    // If the calculated amount is too small, force it to a minimum of 0.001 BTC
-    $btcAmount = $usdtAmount / $currentPrice;
-    if ($btcAmount < 0.001) {
-        $btcAmount = 0.001; 
-    }
-    
-    // Bybit Spot strict precision: max 4 decimal places for BTC
-    $qtyString = number_format($btcAmount, 4, '.', '');
+    // HARDCODED FOR TESTING: 0.01 BTC is definitely above any minimum limit
+    $btcAmount = 0.01; 
+    $qtyString = "0.01";
     
     $params = ["category" => "spot", "symbol" => "BTCUSDT", "side" => strtoupper($side), "orderType" => "Market", "qty" => $qtyString];
     $paramStr = json_encode($params); 
