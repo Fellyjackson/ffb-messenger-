@@ -232,7 +232,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 // ==========================================
 // 6. REAL BYBIT SPOT TRADING LOGIC (FIXED)
 // ==========================================
-function executeBybitSpot($side, $usdtAmount, $currentPrice, $isDemo) {
+function executeBybitSpot($side, $amount, $currentPrice, $isDemo) {
     $creds = getApiCredentials($isDemo);
     $apiKey = $creds['key']; $apiSecret = $creds['secret']; $baseUrl = $creds['url'];
 
@@ -243,18 +243,26 @@ function executeBybitSpot($side, $usdtAmount, $currentPrice, $isDemo) {
     $recvWindow = "20000"; 
     $endpoint = $baseUrl . "/v5/order/create"; 
     
-    // FIX: Use quoteCoin so Bybit spends the exact USDT amount you type
-    $qtyString = number_format((float)$usdtAmount, 2, '.', '');
-    
     $params = [
         "category" => "spot", 
         "symbol" => "BTCUSDT", 
         "side" => strtoupper($side), 
-        "orderType" => "Market", 
-        "qty" => $qtyString,
-        "marketUnit" => "quoteCoin" // This tells Bybit: "The qty is in USDT, not BTC"
+        "orderType" => "Market"
     ];
-    
+
+    if (strtoupper($side) === 'BUY') {
+        // When buying, $amount is USDT. We use quoteCoin to spend exactly this much.
+        $qtyString = number_format((float)$amount, 2, '.', '');
+        $params['qty'] = $qtyString;
+        $params['marketUnit'] = "quoteCoin";
+    } else {
+        // When selling, $amount is the BTC quantity.
+        // We apply a 0.1% safety margin to avoid "Insufficient Balance" due to fees.
+        $btcQty = (float)$amount * 0.999; 
+        $qtyString = number_format($btcQty, 6, '.', '');
+        $params['qty'] = $qtyString;
+    }
+
     $paramStr = json_encode($params); 
     $signatureStr = $timestamp . $apiKey . $recvWindow . $paramStr; 
     $signature = hash_hmac('sha256', $signatureStr, $apiSecret);
@@ -265,7 +273,7 @@ function executeBybitSpot($side, $usdtAmount, $currentPrice, $isDemo) {
     $response = curl_exec($ch); curl_close($ch); $result = json_decode($response, true);
     
     if (isset($result['retCode']) && $result['retCode'] === 0) {
-        $btcAmount = round($usdtAmount / $currentPrice, 6);
+        $btcAmount = (strtoupper($side) === 'BUY') ? round($amount / $currentPrice, 6) : $amount;
         return ["success" => true, "message" => ($isDemo ? "DEMO" : "LIVE") . " EXECUTED! ID: " . $result['result']['orderId'], "btc_amount" => $btcAmount];
     }
     return ["success" => false, "message" => "Bybit Error: " . ($result['retMsg'] ?? 'Unknown')];
@@ -297,7 +305,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     elseif ($action === 'binary_put' || $action === 'sell') {
         if ($_SESSION['btc_balance'] > 0) {
             $btc_to_sell = $_SESSION['btc_balance'];
-            $tradeResult = executeBybitSpot("Sell", ($btc_to_sell * $current_price), $current_price, $isDemo);
+            $tradeResult = executeBybitSpot("Sell", $btc_to_sell, $current_price, $isDemo);
             
             if ($tradeResult['success']) {
                 $usd_earned = $btc_to_sell * $current_price;
@@ -312,28 +320,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         $tradeId = $_POST['trade_id'] ?? '';
         if (isset($_SESSION['open_binary'][$tradeId])) {
             $bet = $_SESSION['open_binary'][$tradeId]; 
-            $sellResult = executeBybitSpot("Sell", ($bet['btc_amount'] * $current_price), $current_price, $isDemo);
+            $tradeResult = executeBybitSpot("Sell", $bet['btc_amount'], $current_price, $isDemo);
             
-            if ($sellResult['success']) {
+            if ($tradeResult['success']) {
                 $usd_earned = $bet['btc_amount'] * $current_price;
                 $profit = $usd_earned - $bet['stake'];
                 $_SESSION['usd_balance'] += $usd_earned; 
                 unset($_SESSION['open_binary'][$tradeId]); 
                 $message = ($isDemo ? "DEMO" : "LIVE") . " CASHED OUT! PnL: $" . number_format($profit, 2); 
                 $messageType = "success";
-            } else { $message = "Failed to sell: " . $sellResult['message']; $messageType = "error"; }
+            } else { $message = "Failed to sell: " . $tradeResult['message']; $messageType = "error"; }
         } else { $message = "Error: Trade not found."; $messageType = "error"; }
     }
     elseif ($action === 'cancel_binary') {
         $tradeId = $_POST['trade_id'] ?? '';
         if (isset($_SESSION['open_binary'][$tradeId])) {
             $bet = $_SESSION['open_binary'][$tradeId]; 
-            $sellResult = executeBybitSpot("Sell", ($bet['btc_amount'] * $current_price), $current_price, $isDemo);
-            if ($sellResult['success']) {
+            $tradeResult = executeBybitSpot("Sell", $bet['btc_amount'], $current_price, $isDemo);
+            if ($tradeResult['success']) {
                 $_SESSION['usd_balance'] += ($bet['btc_amount'] * $current_price);
                 unset($_SESSION['open_binary'][$tradeId]);
                 $message = "Cancelled. Sold BTC back to USDT."; $messageType = "success";
-            } else { $message = "Cancel failed: " . $sellResult['message']; $messageType = "error"; }
+            } else { $message = "Cancel failed: " . $tradeResult['message']; $messageType = "error"; }
         }
     }
     
