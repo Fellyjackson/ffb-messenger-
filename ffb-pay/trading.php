@@ -463,16 +463,36 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         
         @media (max-width: 1024px) {
             body { height: 100dvh; overflow: hidden; } 
-            .main-content { padding: 10px; padding-top: 20px; overflow-y: auto; padding-bottom: 80px; }
-            .dashboard-grid { display: flex; flex-direction: column; gap: 15px; }
-            .left-column, .right-column { display: contents; }
-            .chart-panel { order: 0; min-height: 320px; height: 70vh; flex: none; }
-            .binary-panel { order: 1; }
-            .ai-panel { order: 2; }
-            .alert-panel { order: 3; }
-            .spot-panel { order: 4; }
+            .main-content { padding: 10px; padding-top: 10px; overflow-y: hidden; }
+            .dashboard-grid { 
+                display: grid; 
+                grid-template-columns: 1fr 320px; 
+                gap: 10px; 
+                height: calc(100% - 60px); /* Fills the screen minus the top bar */
+            }
+            .left-column { 
+                display: flex; 
+                flex-direction: column; 
+                height: 100%; 
+            }
+            .right-column { 
+                display: flex; 
+                flex-direction: column; 
+                height: 100%; 
+                overflow-y: auto; 
+                padding-bottom: 10px;
+            }
+            .chart-panel { 
+                flex: 1; /* This is the magic fix, it tells the chart to fill the left column */
+                min-height: 0; 
+                height: 100%; 
+                margin-bottom: 0;
+            }
+            .binary-panel { flex-shrink: 0; }
+            .ai-panel { flex-shrink: 0; }
             .binary-controls { grid-template-columns: 1fr; }
         }
+        
         @media (max-width: 768px) {
             body { flex-direction: column; }
             .sidebar { position: fixed; bottom: 0; left: 0; width: 100%; height: 70px; flex-direction: row; justify-content: space-around; padding: 0 10px; border-right: none; border-top: 1px solid var(--border-color); z-index: 100; background: var(--bg-panel); padding-bottom: env(safe-area-inset-bottom); }
