@@ -466,7 +466,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             .main-content { padding: 10px; padding-top: 20px; overflow-y: auto; padding-bottom: 80px; }
             .dashboard-grid { display: flex; flex-direction: column; gap: 15px; }
             .left-column, .right-column { display: contents; }
-            .chart-panel { order: 0; min-height: 320px; height: 320px; flex: none; }
+            .chart-panel { order: 0; min-height: 320px; height: 70vh; flex: none; }
             .binary-panel { order: 1; }
             .ai-panel { order: 2; }
             .alert-panel { order: 3; }
