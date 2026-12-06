@@ -236,7 +236,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 }
 
 // ==========================================
-// 6. BYBIT SPOT TRADING LOGIC (STABLE)
+// 6. BYBIT SPOT TRADING LOGIC
 // ==========================================
 function executeBybitSpot($side, $amount, $currentPrice, $isDemo) {
     $creds = getApiCredentials($isDemo);
@@ -249,12 +249,7 @@ function executeBybitSpot($side, $amount, $currentPrice, $isDemo) {
     $recvWindow = "20000"; 
     $endpoint = $baseUrl . "/v5/order/create"; 
     
-    $params = [
-        "category" => "spot", 
-        "symbol" => "BTCUSDT", 
-        "side" => strtoupper($side), 
-        "orderType" => "Market"
-    ];
+    $params = ["category" => "spot", "symbol" => "BTCUSDT", "side" => strtoupper($side), "orderType" => "Market"];
 
     if (strtoupper($side) === 'BUY') {
         $qtyString = number_format((float)$amount, 2, '.', '');
@@ -262,7 +257,7 @@ function executeBybitSpot($side, $amount, $currentPrice, $isDemo) {
         $params['marketUnit'] = "quoteCoin";
     } else {
         $btcQty = (float)$amount * 0.999;
-        $btcQty = floor($btcQty * 1000000) / 1000000; // Strict 6 decimals
+        $btcQty = floor($btcQty * 1000000) / 1000000;
         $qtyString = number_format($btcQty, 6, '.', '');
         $params['qty'] = $qtyString;
     }
@@ -297,7 +292,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 $_SESSION['btc_balance'] += $btc_bought;
                 $_SESSION['open_binary'][$tradeId] = [
                     'id' => $tradeId, 'direction' => 'BUY', 'entry_price' => $current_price, 
-                    'stake' => $trade_amount, 'btc_amount' => $btc_bought
+                    'stake' => $trade_amount, 'btc_amount' => $btc_bought, 'expiry' => time() + 300
                 ];
                 $message = $tradeResult['message']; $messageType = "success";
             } else { $message = $tradeResult['message']; $messageType = "error"; }
@@ -396,7 +391,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         .binary-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; }
         .btn-binary-call { background: linear-gradient(135deg, #0ecb81, #06a566); color: #fff; padding: 15px; font-size: 16px; border-radius: 10px; font-weight: 700; border: none; cursor: pointer; box-shadow: 0 4px 15px rgba(14, 203, 129, 0.3); transition: 0.2s; }
         .btn-binary-put { background: linear-gradient(135deg, #f6465d, #c93043); color: #fff; padding: 15px; font-size: 16px; border-radius: 10px; font-weight: 700; border: none; cursor: pointer; box-shadow: 0 4px 15px rgba(246, 70, 93, 0.3); transition: 0.2s; }
+        
+        /* ACTIVE POSITION UI */
         .active-binary-box { background: rgba(243, 186, 47, 0.1); border: 1px solid var(--accent-gold); padding: 15px; border-radius: 12px; text-align: center; font-family: var(--font-mono); position: relative; margin-bottom: 10px;}
+        .timer-display { font-size: 24px; font-weight: bold; color: var(--accent-gold); margin: 5px 0; text-shadow: 0 0 15px rgba(243,186,47,0.5); }
+        
         .ai-panel { border: 1px solid rgba(41, 98, 255, 0.2); background: linear-gradient(180deg, #0d111a 0%, var(--bg-panel) 100%); position: relative; overflow: hidden; flex-shrink: 0; }
         .ai-panel::before { content: ''; position: absolute; top: -50px; left: -50px; width: 150px; height: 150px; background: radial-gradient(circle, rgba(41,98,255,0.15) 0%, transparent 70%); border-radius: 50%; }
         .ai-panel .panel-title { color: var(--accent-blue); font-size: 14px; }
@@ -409,12 +408,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         .ai-stat-row:last-child { border-bottom: none; padding-bottom: 0; margin-bottom: 0;}
         .ai-stat-label { color: var(--text-muted); }
         .ai-stat-value { font-family: var(--font-mono); font-weight: 600; }
+        
+        /* ALERTS UI */
         .alert-panel { border: 1px solid rgba(41, 98, 255, 0.5); background: linear-gradient(180deg, rgba(41, 98, 255, 0.05) 0%, var(--bg-panel) 100%); flex-shrink: 0; }
         .alert-panel .panel-title { color: var(--accent-blue); font-size: 14px; }
         .alert-controls { display: flex; gap: 10px; margin-bottom: 15px; }
         .alert-select { background: rgba(0,0,0,0.4); border: 1px solid var(--border-color); color: white; padding: 12px; border-radius: 8px; font-size: 14px; flex: 1; outline: none; }
         .alert-input { background: rgba(0,0,0,0.4); border: 1px solid var(--border-color); color: white; padding: 12px; border-radius: 8px; font-size: 14px; flex: 1; outline: none; }
         .btn-alert { background: rgba(41, 98, 255, 0.1); border: 1px solid var(--accent-blue); color: var(--accent-blue); padding: 12px; border-radius: 8px; font-size: 14px; font-weight: bold; cursor: pointer; transition: 0.2s; width: 100%; }
+        
         .spot-panel { border: 1px solid rgba(14, 203, 129, 0.4); background: linear-gradient(180deg, rgba(14, 203, 129, 0.05) 0%, var(--bg-panel) 100%); flex-shrink: 0; }
         .spot-panel .panel-title { color: var(--accent-green); }
         .wallet-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 15px;}
@@ -432,7 +434,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         .text-blue { color: var(--accent-blue) !important; }
         .text-gold { color: var(--accent-gold) !important; }
         
-        /* RESTORED CHAT STYLES */
+        /* CHAT UI */
         .chat-page-wrapper { display: flex; flex-direction: column; height: 100dvh; width: 100%; background: var(--bg-base); padding: 15px; padding-bottom: 80px; }
         .chat-container { display: flex; flex-direction: column; flex: 1; background: var(--bg-panel); border-radius: 20px; border: 1px solid var(--border-color); overflow: hidden; width: 100%; max-width: 900px; margin: 0 auto; box-shadow: 0 10px 40px rgba(0,0,0,0.5); }
         .chat-header { padding: 20px; border-bottom: 1px solid var(--border-color); background: rgba(0,0,0,0.3); display: flex; align-items: center; gap: 15px; }
@@ -484,7 +486,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     </div>
 
     <?php if ($page === 'ai_chat'): ?>
-        <!-- RESTORED CHAT UI -->
         <div class="chat-page-wrapper">
             <div class="chat-container">
                 <div class="chat-header">
@@ -521,7 +522,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     <?php elseif ($view === 'journal'): ?>
         <div class="main-content"><div class="panel"><h2 class="page-header"><i class="fas fa-book text-gold"></i> Journal</h2></div></div>
     <?php elseif ($view === 'settings'): ?>
-        <!-- RESTORED SETTINGS UI -->
         <div class="main-content">
             <div class="panel">
                 <h2 class="page-header"><i class="fas fa-cog text-muted"></i> Terminal Settings</h2>
@@ -579,7 +579,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 
                 <div class="right-column">
                     <div class="panel binary-panel">
-                        <div class="panel-header"><div class="panel-title"><i class="fas fa-bolt"></i> Spot Quick Trade</div></div>
+                        <div class="panel-header"><div class="panel-title"><i class="fas fa-bolt"></i> Quick Trade</div></div>
+                        
+                        <div id="active-trades-container">
+                            <?php if (!empty($_SESSION['open_binary'])): ?>
+                                <?php foreach ($_SESSION['open_binary'] as $tradeId => $bet): ?>
+                                    <div class="active-binary-box" id="trade-box-<?php echo $tradeId; ?>">
+                                        <button class="btn" style="position: absolute; top: 10px; right: 10px; width: auto; padding: 5px 10px; background: var(--accent-red); color: white; border-radius: 4px; font-size: 12px;" onclick="cancelBinary('<?php echo $tradeId; ?>')">X</button>
+                                        <div style="font-size: 11px; color: var(--text-muted); letter-spacing: 1px;">ACTIVE POSITION</div>
+                                        <div style="font-size: 18px; font-weight: bold; margin-top: 5px;">
+                                            <?php echo $bet['direction']; ?> @ $<?php echo number_format($bet['entry_price'], 2); ?>
+                                        </div>
+                                        <div class="live-pnl" id="binary-pnl-<?php echo $tradeId; ?>">Cash Out: $0.00</div>
+                                        <div class="timer-display" id="binary-timer-<?php echo $tradeId; ?>" data-expiry="<?php echo $bet['expiry']; ?>" data-id="<?php echo $tradeId; ?>">00:00</div>
+                                        <button class="btn btn-gold" style="width:100%; padding: 12px; font-size: 16px; background: var(--accent-gold); color: black; font-weight: bold;" onclick="cashOutBinary('<?php echo $tradeId; ?>')">CASH OUT NOW</button>
+                                    </div>
+                                <?php endforeach; ?>
+                            <?php endif; ?>
+                        </div>
+
                         <div id="binary-form-area">
                             <div class="binary-controls">
                                 <div class="binary-input-group">
@@ -612,7 +630,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                         </div>
                     </div>
 
-                    <!-- RESTORED ALERTS UI -->
                     <div class="panel alert-panel">
                         <div class="panel-header"><div class="panel-title"><i class="fas fa-bell"></i> Price Alerts</div></div>
                         <div class="alert-controls">
@@ -650,6 +667,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         let currentPrice = 0;
         let chartData = []; 
         let currentTimeframe = '1m';
+        let openBinaries = <?php echo json_encode($_SESSION['open_binary'] ?? []); ?>; 
         let ws = null; 
         let wsReconnectTimer = null;
         let isTabActive = true;
@@ -760,6 +778,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 
                 const currentY = padding + ((maxPrice - currentPrice) / priceRange) * (chartHeight - padding*2);
                 ctx.beginPath(); ctx.setLineDash([5, 5]); ctx.strokeStyle = '#f3ba2f'; ctx.moveTo(0, currentY); ctx.lineTo(width, currentY); ctx.stroke(); ctx.setLineDash([]); 
+
+                if (Object.keys(openBinaries).length > 0) {
+                    Object.values(openBinaries).forEach(binary => {
+                        const entryY = padding + ((maxPrice - binary.entry_price) / priceRange) * (chartHeight - padding*2);
+                        ctx.beginPath(); ctx.setLineDash([]); 
+                        ctx.strokeStyle = binary.direction === 'BUY' ? '#2962ff' : '#f6465d'; 
+                        ctx.lineWidth = 2; ctx.moveTo(0, entryY); ctx.lineTo(width, entryY); ctx.stroke();
+                        ctx.fillStyle = ctx.strokeStyle; ctx.font = 'bold 10px Inter';
+                        ctx.fillText((binary.direction === 'BUY' ? 'BUY: $' : 'SELL: $') + binary.entry_price.toFixed(2), 10, entryY - 5);
+                    });
+                }
             }
 
             function connectWebSocket() {
@@ -797,6 +826,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                                 lastCandle.low = Math.min(lastCandle.low, price);
                             }
                             drawChart();
+                            updateBinaryPnL(price);
                         }
                     }
                 };
@@ -815,113 +845,115 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 document.getElementById('total-equity').innerText = '$' + equity.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
             }
 
-            async function runQuantAI() {
-                try {
-                    const response = await fetch('?action=analyze');
-                    const data = await response.json();
-                    if (data.error) return;
-                    
-                    const badge = document.getElementById('ai-status-badge');
-                    badge.innerText = data.status;
-                    if (data.status === 'CONFIRMED') { badge.className = 'ai-score-badge bg-green'; }
-                    else if (data.status === 'SETUP') { badge.className = 'ai-score-badge text-gold'; }
-                    else { badge.className = 'ai-score-badge text-muted'; }
+            window.updateBinaryPnL = function(price) {
+                if (Object.keys(openBinaries).length === 0) return;
+                Object.values(openBinaries).forEach(binary => {
+                    const pnlEl = document.getElementById('binary-pnl-' + binary.id);
+                    if (!pnlEl) return;
+                    let currentValue = binary.btc_amount * price; 
+                    let profit = currentValue - binary.stake;
+                    if (profit >= 0) {
+                        pnlEl.innerText = `Cash Out: +$${currentValue.toFixed(2)}`;
+                        pnlEl.className = 'live-pnl text-green';
+                    } else {
+                        pnlEl.innerText = `Cash Out: $${currentValue.toFixed(2)}`;
+                        pnlEl.className = 'live-pnl text-red';
+                    }
+                });
+            };
 
-                    const signalEl = document.getElementById('ai-signal');
-                    signalEl.innerText = data.signal;
-                    signalEl.className = data.signal === 'BUY' ? 'ai-signal-text text-green' : (data.signal === 'SELL' ? 'ai-signal-text text-red' : 'ai-signal-text text-blue');
-                    
-                    document.getElementById('ai-subtext').innerText = data.reason;
-                    document.getElementById('ai-confidence').innerText = `${data.confidence}%`;
-                } catch (e) { console.error("AI Error:", e); }
+            function startAllBinaryTimers() {
+                setInterval(() => {
+                    if (Object.keys(openBinaries).length === 0) return;
+                    const now = new Date().getTime();
+                    Object.values(openBinaries).forEach(binary => {
+                        const timerEl = document.getElementById('binary-timer-' + binary.id);
+                        if (!timerEl) return;
+                        const expiry = binary.expiry * 1000;
+                        const distance = expiry - now;
+                        if (distance < 0) { timerEl.innerText = "SETTLING..."; return; }
+                        const hours = Math.floor((distance % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
+                        const minutes = Math.floor((distance % (1000 * 60 * 60)) / (1000 * 60));
+                        const seconds = Math.floor((distance % (1000 * 60)) / 1000);
+                        if (hours > 0) {
+                            timerEl.innerText = `${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
+                        } else {
+                            timerEl.innerText = `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
+                        }
+                        if (currentPrice > 0) updateBinaryPnL(currentPrice);
+                    });
+                }, 1000);
             }
-            setInterval(runQuantAI, 5000);
+            startAllBinaryTimers();
 
             window.executeBinary = function(action) {
                 const stake = document.getElementById('binary-stake').value;
                 const btn = event.target;
                 btn.innerText = "PROCESSING...";
                 btn.disabled = true;
-                
                 const formData = new FormData();
                 formData.append('action', action); formData.append('current_price', currentPrice);
-                formData.append('stake', stake);
-                formData.append('ajax', '1');
+                formData.append('stake', stake); formData.append('ajax', '1');
                 fetch('index.php', { method: 'POST', body: formData }).then(res => res.json()).then(data => { 
                     if (data.success) window.location.reload(); 
                     else { alert(data.message); btn.innerText = action === 'binary_call' ? "BUY / LONG ↑" : "SELL / SHORT ↓"; btn.disabled = false; }
                 });
             }
 
-            window.executeTrade = function(action) {
+            window.cashOutBinary = function(tradeId) {
+                if (!confirm("Are you sure you want to cash out this position?")) return;
+                const box = document.getElementById('trade-box-' + tradeId);
+                const btn = box ? box.querySelector('.btn-gold') : null;
+                let originalText = "CASH OUT NOW";
+                if (btn) { originalText = btn.innerText; btn.innerText = "CASHING OUT..."; btn.disabled = true; }
+
                 const formData = new FormData();
-                formData.append('action', action); formData.append('current_price', currentPrice);
-                formData.append('stake', 10); 
-                formData.append('ajax', '1');
-                fetch('index.php', { method: 'POST', body: formData }).then(res => res.json()).then(data => {
-                    if (data.success) alert(data.message), window.location.reload(); 
-                    else alert(data.message);
+                formData.append('action', 'cash_out_binary'); formData.append('trade_id', tradeId);
+                formData.append('current_price', currentPrice); formData.append('ajax', '1');
+                fetch('index.php', { method: 'POST', body: formData }).then(res => res.json()).then(data => { 
+                    alert(data.message); if(data.success) { window.location.reload(); } else { if (btn) { btn.innerText = originalText; btn.disabled = false; } }
                 });
             }
 
-            window.setAlert = function() {
-                const condition = document.getElementById('alert-condition').value;
-                const target = document.getElementById('alert-target').value;
-                if(!target) return alert("Please enter a target price.");
+            window.cancelBinary = function(tradeId) {
+                if (!confirm("Are you sure you want to sell this position?")) return;
                 const formData = new FormData();
-                formData.append('action', 'set_alert'); formData.append('condition', condition); formData.append('target', target); formData.append('ajax', '1');
-                fetch('index.php', { method: 'POST', body: formData }).then(res => res.json()).then(data => { alert(data.message); });
+                formData.append('action', 'cancel_binary'); formData.append('trade_id', tradeId); formData.append('current_price', currentPrice); formData.append('ajax', '1');
+                fetch('index.php', { method: 'POST', body: formData }).then(res => res.json()).then(data => { alert(data.message); window.location.reload(); });
             }
-            
+
+            async function runQuantAI() {
+                try {
+                    const response = await fetch('?action=analyze');
+                    const data = await response.json();
+                    if (data.error) return;
+                    const badge = document.getElementById('ai-status-badge');
+                    badge.innerText = data.status;
+                    if (data.status === 'CONFIRMED') { badge.className = 'ai-score-badge bg-green'; }
+                    else if (data.status === 'SETUP') { badge.className = 'ai-score-badge text-gold'; }
+                    else { badge.className = 'ai-score-badge text-muted'; }
+                    const signalEl = document.getElementById('ai-signal');
+                    signalEl.innerText = data.signal;
+                    signalEl.className = data.signal === 'BUY' ? 'ai-signal-text text-green' : (data.signal === 'SELL' ? 'ai-signal-text text-red' : 'ai-signal-text text-blue');
+                    document.getElementById('ai-subtext').innerText = data.reason;
+                } catch (e) { console.error("AI Error:", e); }
+            }
+            setInterval(runQuantAI, 5000);
+
             resizeCanvas(); loadInitialData(); 
         }
 
-        // RESTORED CHAT LOGIC
-        let selectedImageBase64 = "";
-        window.handleImageUpload = function(event) {
-            const file = event.target.files[0]; if (!file) return;
-            const reader = new FileReader();
-            reader.onload = function(e) {
-                const img = new Image();
-                img.onload = function() {
-                    const canvas = document.createElement('canvas'); const MAX_WIDTH = 800; const scaleSize = MAX_WIDTH / img.width;
-                    canvas.width = MAX_WIDTH; canvas.height = img.height * scaleSize;
-                    const ctx = canvas.getContext('2d'); ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-                    selectedImageBase64 = canvas.toDataURL('image/jpeg', 0.7);
-                    document.getElementById('image-preview').src = selectedImageBase64;
-                    document.getElementById('image-preview-container').style.display = 'block';
-                };
-                img.src = e.target.result;
-            };
-            reader.readAsDataURL(file);
-        }
-        window.clearImage = function() {
-            selectedImageBase64 = ""; document.getElementById('image-upload').value = ""; document.getElementById('image-preview-container').style.display = 'none';
-        }
         window.sendChatMessage = function() {
             const input = document.getElementById('chat-input'); const msg = input.value.trim();
-            if (!msg && !selectedImageBase64) return;
+            if (!msg) return;
             const chatWindow = document.getElementById('chat-window');
-            chatWindow.innerHTML += `<div class="msg msg-user">${msg || '[Image Uploaded]'}</div>`;
+            chatWindow.innerHTML += `<div class="msg-user" style="padding: 16px; border-radius: 16px; background: var(--bg-hover); align-self: flex-end;">${msg}</div>`;
             input.value = ''; chatWindow.scrollTop = chatWindow.scrollHeight;
-            
-            const tempId = 'temp-' + Date.now();
-            chatWindow.innerHTML += `<div class="msg msg-ai" id="${tempId}">Professor Felix is analyzing...</div>`;
-            chatWindow.scrollTop = chatWindow.scrollHeight;
-            
             const formData = new FormData();
-            formData.append('action', 'chat'); formData.append('message', msg); formData.append('timeframe', currentTimeframe);
-            if (selectedImageBase64) { formData.append('image_data', selectedImageBase64); }
-            
+            formData.append('action', 'chat'); formData.append('message', msg);
             fetch('index.php', { method: 'POST', body: formData }).then(res => res.json()).then(data => {
-                const tempElement = document.getElementById(tempId);
-                if (tempElement) tempElement.remove();
-                let formattedReply = data.reply.replace(/\*\*(.*?)\*\*/g, '<b>$1</b>').replace(/^#+\s*/gm, '');
-                chatWindow.innerHTML += `<div class="msg msg-ai">${formattedReply}</div>`;
-                chatWindow.scrollTop = chatWindow.scrollHeight; clearImage(); 
-            }).catch(err => { 
-                const tempElement = document.getElementById(tempId); 
-                if (tempElement) tempElement.innerText = "Connection error."; 
+                chatWindow.innerHTML += `<div class="msg-ai" style="padding: 16px; border-radius: 16px; background: rgba(41, 98, 255, 0.1); border-left: 4px solid var(--accent-blue);">${data.reply}</div>`;
+                chatWindow.scrollTop = chatWindow.scrollHeight; 
             });
         }
     </script>
