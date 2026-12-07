@@ -613,6 +613,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                                     ];
                                 }
                             ?>
+                              <?php foreach ($_SESSION['open_binary'] as $tradeId => $bet): ?>
                                     <div class="active-binary-box" id="trade-box-<?php echo $tradeId; ?>">
                                         <button class="btn" style="position: absolute; top: 10px; right: 10px; width: auto; padding: 5px 10px; background: var(--accent-red); color: white; border-radius: 4px; font-size: 12px;" onclick="cancelBinary('<?php echo $tradeId; ?>')">X</button>
                                         <div style="font-size: 11px; color: var(--text-muted); letter-spacing: 1px;">ACTIVE POSITION</div>
