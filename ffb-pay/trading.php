@@ -598,7 +598,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                         
                         <div id="active-trades-container">
                             <?php if (!empty($_SESSION['open_binary'])): ?>
-                                <?php foreach ($_SESSION['open_binary'] as $tradeId => $bet): ?>
+                                <?php 
+                            // FORCE BOX TO SHOW IF WE HAVE BTC, EVEN IF SESSION DIED
+                            if (!empty($_SESSION['open_binary']) || $_SESSION['btc_balance'] > 0.000001): 
+                                if (empty($_SESSION['open_binary']) && $_SESSION['btc_balance'] > 0.000001) {
+                                    $_SESSION['open_binary'] = [
+                                        'recovered_box' => [
+                                            'id' => 'recovered_box',
+                                            'direction' => 'BUY',
+                                            'entry_price' => 60000, 
+                                            'stake' => $_SESSION['btc_balance'] * 60000,
+                                            'btc_amount' => $_SESSION['btc_balance']
+                                        ]
+                                    ];
+                                }
+                            ?>
                                     <div class="active-binary-box" id="trade-box-<?php echo $tradeId; ?>">
                                         <button class="btn" style="position: absolute; top: 10px; right: 10px; width: auto; padding: 5px 10px; background: var(--accent-red); color: white; border-radius: 4px; font-size: 12px;" onclick="cancelBinary('<?php echo $tradeId; ?>')">X</button>
                                         <div style="font-size: 11px; color: var(--text-muted); letter-spacing: 1px;">ACTIVE POSITION</div>
