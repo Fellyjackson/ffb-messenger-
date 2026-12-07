@@ -65,6 +65,8 @@ if (!isset($_SESSION['usd_balance'])) {
     $_SESSION['price_alerts'] = [];
     $_SESSION['is_demo'] = true; 
 }
+// Ensure open_binary is always an array to prevent errors
+if (!isset($_SESSION['open_binary'])) { $_SESSION['open_binary'] = []; }
 
 $view = $_GET['view'] ?? 'terminal';
 $page = $_GET['page'] ?? '';
@@ -234,7 +236,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 }
 
 // ==========================================
-// 6. BULLETPROOF BYBIT SPOT TRADING LOGIC
+// 6. BYBIT SPOT TRADING LOGIC
 // ==========================================
 function executeBybitSpot($side, $amount, $currentPrice, $isDemo) {
     $creds = getApiCredentials($isDemo);
@@ -254,13 +256,11 @@ function executeBybitSpot($side, $amount, $currentPrice, $isDemo) {
         $params['qty'] = $qtyString;
         $params['marketUnit'] = "quoteCoin";
     } else {
-        // BULLETPROOF SELL: Format strictly to 6 decimals.
-        // We subtract 0.2% just to ensure we NEVER hit the "insufficient balance" error from Bybit fees.
-        $btcQty = (float)$amount * 0.998;
+        $btcQty = (float)$amount * 0.999;
+        $btcQty = floor($btcQty * 1000000) / 1000000;
         $qtyString = number_format($btcQty, 6, '.', ''); 
-        
         if ((float)$qtyString <= 0) {
-            return ["success" => false, "message" => "Trade amount too small to sell."];
+            return ["success" => false, "message" => "Trade amount too small to sell (below Bybit minimum)."];
         }
         $params['qty'] = $qtyString;
     }
@@ -349,7 +349,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     }
     
     if (isset($_POST['ajax'])) {
-        header('Content-Type: application/json'); echo json_encode(["success" => ($messageType === "success"), "message" => $message]); exit;
+        header('Content-Type: application/json'); 
+        echo json_encode([
+            "success" => ($messageType === "success"), 
+            "message" => $message,
+            "open_binary" => $_SESSION['open_binary'] // Pass active trades back to JS
+        ]); 
+        exit;
     }
 }
 ?>
@@ -598,22 +604,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                         
                         <div id="active-trades-container">
                             <?php if (!empty($_SESSION['open_binary'])): ?>
-                                <?php 
-                            // FORCE BOX TO SHOW IF WE HAVE BTC, EVEN IF SESSION DIED
-                            if (!empty($_SESSION['open_binary']) || $_SESSION['btc_balance'] > 0.000001): 
-                                if (empty($_SESSION['open_binary']) && $_SESSION['btc_balance'] > 0.000001) {
-                                    $_SESSION['open_binary'] = [
-                                        'recovered_box' => [
-                                            'id' => 'recovered_box',
-                                            'direction' => 'BUY',
-                                            'entry_price' => 60000, 
-                                            'stake' => $_SESSION['btc_balance'] * 60000,
-                                            'btc_amount' => $_SESSION['btc_balance']
-                                        ]
-                                    ];
-                                }
-                            ?>
-                              <?php foreach ($_SESSION['open_binary'] as $tradeId => $bet): ?>
+                                <?php foreach ($_SESSION['open_binary'] as $tradeId => $bet): ?>
                                     <div class="active-binary-box" id="trade-box-<?php echo $tradeId; ?>">
                                         <button class="btn" style="position: absolute; top: 10px; right: 10px; width: auto; padding: 5px 10px; background: var(--accent-red); color: white; border-radius: 4px; font-size: 12px;" onclick="cancelBinary('<?php echo $tradeId; ?>')">X</button>
                                         <div style="font-size: 11px; color: var(--text-muted); letter-spacing: 1px;">ACTIVE POSITION</div>
@@ -697,7 +688,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         let currentPrice = 0;
         let chartData = []; 
         let currentTimeframe = '1m';
-        let openBinaries = <?php echo json_encode($_SESSION['open_binary'] ?? []); ?>; 
+        
+        // LOAD TRADES FROM LOCAL STORAGE IF NETWORK DROPPED
+        let openBinaries = JSON.parse(localStorage.getItem('ffb_open_trades')) || <?php echo json_encode($_SESSION['open_binary'] ?? []); ?>; 
+        
         let ws = null; 
         let wsReconnectTimer = null;
         let isTabActive = true;
@@ -714,12 +708,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         });
 
         if (document.getElementById('priceChart')) {
-            // FORCE ACTIVE POSITION TO SHOW IF TRADE EXISTS
-            if (Object.keys(openBinaries).length > 0) {
-                // This triggers the update immediately on load
-                setTimeout(() => updateBinaryPnL(currentPrice), 500); 
-            }
-
             const canvas = document.getElementById('priceChart');
             const ctx = canvas.getContext('2d');
             
@@ -897,7 +885,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 document.getElementById('total-equity').innerText = '$' + equity.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
             }
 
-            // THE UPDATED LIVE SPOT PnL CALCULATOR (NO TIMER)
             window.updateBinaryPnL = function(price) {
                 if (Object.keys(openBinaries).length === 0) return;
                 Object.values(openBinaries).forEach(binary => {
@@ -926,7 +913,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 formData.append('action', action); formData.append('current_price', currentPrice);
                 formData.append('stake', stake); formData.append('ajax', '1');
                 fetch('index.php', { method: 'POST', body: formData }).then(res => res.json()).then(data => { 
-                    if (data.success) window.location.reload(); 
+                    if (data.success) {
+                        // SAVE THE TRADE TO LOCAL STORAGE BEFORE RELOADING
+                        localStorage.setItem('ffb_open_trades', JSON.stringify(data.open_binary));
+                        window.location.reload(); 
+                    } 
                     else { alert(data.message); btn.innerText = action === 'binary_call' ? "BUY / LONG ↑" : "SELL / SHORT ↓"; btn.disabled = false; }
                 });
             }
@@ -942,7 +933,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 formData.append('action', 'cash_out_binary'); formData.append('trade_id', tradeId);
                 formData.append('current_price', currentPrice); formData.append('ajax', '1');
                 fetch('index.php', { method: 'POST', body: formData }).then(res => res.json()).then(data => { 
-                    alert(data.message); if(data.success) { window.location.reload(); } else { if (btn) { btn.innerText = originalText; btn.disabled = false; } }
+                    alert(data.message); 
+                    if(data.success) { 
+                        // REMOVE TRADE FROM LOCAL STORAGE WHEN CLOSED
+                        localStorage.removeItem('ffb_open_trades');
+                        window.location.reload(); 
+                    } else { if (btn) { btn.innerText = originalText; btn.disabled = false; } }
                 });
             }
 
@@ -950,7 +946,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 if (!confirm("Are you sure you want to sell this position?")) return;
                 const formData = new FormData();
                 formData.append('action', 'cancel_binary'); formData.append('trade_id', tradeId); formData.append('current_price', currentPrice); formData.append('ajax', '1');
-                fetch('index.php', { method: 'POST', body: formData }).then(res => res.json()).then(data => { alert(data.message); window.location.reload(); });
+                fetch('index.php', { method: 'POST', body: formData }).then(res => res.json()).then(data => { 
+                    alert(data.message); 
+                    localStorage.removeItem('ffb_open_trades');
+                    window.location.reload(); 
+                });
             }
 
             async function runQuantAI() {
