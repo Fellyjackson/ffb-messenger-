@@ -699,6 +699,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         });
 
         if (document.getElementById('priceChart')) {
+            // FORCE ACTIVE POSITION TO SHOW IF TRADE EXISTS
+            if (Object.keys(openBinaries).length > 0) {
+                // This triggers the update immediately on load
+                setTimeout(() => updateBinaryPnL(currentPrice), 500); 
+            }
+
             const canvas = document.getElementById('priceChart');
             const ctx = canvas.getContext('2d');
             
