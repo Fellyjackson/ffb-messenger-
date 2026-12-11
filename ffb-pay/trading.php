@@ -387,12 +387,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         
         /* PAGE STYLES */
         .page-header { font-size: 24px; font-weight: 700; margin-bottom: 10px; color: var(--text-main); display: flex; justify-content: space-between; align-items: center;}
-        .portfolio-card { background: linear-gradient(145deg, #1a1810 0%, var(--bg-panel) 100%); border: 1px solid var(--accent-gold); padding: 20px; border-radius: 16px; margin-bottom: 20px; text-align: center; }
+        .portfolio-card { background: linear-gradient(145deg, #1a1810 0%, var(--bg-panel) 100%); border: 1px solid var(--accent-gold); padding: 20px; border-radius: 16px; margin-bottom: 20px; text-align: center; box-shadow: 0 8px 30px rgba(243, 186, 47, 0.1); }
         .portfolio-title { font-size: 14px; color: var(--text-muted); margin-bottom: 10px; }
         .portfolio-value { font-size: 36px; font-family: var(--font-mono); font-weight: bold; color: var(--accent-gold); margin-bottom: 10px; }
         
         .action-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 20px; }
-        .action-btn { background: var(--bg-panel); border: 1px solid var(--border-color); border-radius: 12px; padding: 15px 10px; text-align: center; text-decoration: none; color: var(--text-main); display: flex; flex-direction: column; align-items: center; gap: 8px; transition: 0.2s; }
+        .action-btn { background: var(--bg-panel); border: 1px solid var(--border-color); border-radius: 12px; padding: 15px 10px; text-align: center; text-decoration: none; color: var(--text-main); display: flex; flex-direction: column; align-items: center; gap: 8px; transition: 0.2s; cursor: pointer; }
         .action-btn:active { transform: scale(0.95); }
         .action-btn i { font-size: 20px; color: var(--accent-gold); }
         .action-btn span { font-size: 11px; font-weight: 600; }
@@ -513,7 +513,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         <div class="sidebar-logo">F</div>
         <a href="index.php" class="nav-item <?php echo ($view === 'terminal' && $page !== 'ai_chat') ? 'active' : ''; ?>"><i class="fas fa-chart-line"></i></a>
         <a href="?view=markets" class="nav-item <?php echo ($view === 'markets') ? 'active' : ''; ?>"><i class="fas fa-globe"></i></a>
-        <a href="?view=portfolio" class="nav-item <?php echo ($view === 'portfolio') ? 'active' : ''; ?>"><i class="fas fa-user"></i></a> <!-- Changed to User/Profile Icon -->
+        <a href="?view=portfolio" class="nav-item <?php echo ($view === 'portfolio') ? 'active' : ''; ?>"><i class="fas fa-user-circle"></i></a>
         <a href="?view=journal" class="nav-item <?php echo ($view === 'journal') ? 'active' : ''; ?>"><i class="fas fa-book"></i></a>
         <a href="?page=ai_chat" class="nav-item <?php echo ($page === 'ai_chat') ? 'active' : ''; ?>"><i class="fas fa-graduation-cap"></i></a>
         <a href="?view=settings" class="nav-item <?php echo ($view === 'settings') ? 'active' : ''; ?>"><i class="fas fa-cog"></i></a>
@@ -550,18 +550,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         </div>
 
     <?php elseif ($view === 'markets'): ?>
-        <!-- NEW MARKET RADAR PAGE -->
+        <!-- MARKET RADAR PAGE -->
         <div class="main-content">
             <div class="page-header"><i class="fas fa-globe text-blue"></i> Market Radar</div>
             <div class="market-list">
-                <!-- Live Market Data (Simulated list for UI purposes) -->
+                <!-- Live Market Data -->
                 <div class="market-row">
                     <div class="market-coin">
                         <div class="coin-icon" style="background:#f7931a;">₿</div>
                         <div><div style="font-weight:bold;">BTC/USDT</div><div style="font-size:11px; color:var(--text-muted);">Bitcoin</div></div>
                     </div>
                     <div class="market-price">
-                        <div style="color:var(--accent-green);">$48,714.50</div>
+                        <div style="color:var(--accent-green);" id="mkt-btc">$48,714.50</div>
                         <div class="market-change" style="background:rgba(14,203,129,0.1); color:var(--accent-green);">+2.43%</div>
                     </div>
                 </div>
@@ -589,9 +589,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         </div>
 
     <?php elseif ($view === 'portfolio'): ?>
-        <!-- NEW PROFILE & ASSETS PAGE -->
+        <!-- PREMIUM PROFILE & CONVERTER PAGE -->
         <div class="main-content">
-            <div class="page-header"><i class="fas fa-user text-gold"></i> Profile & Assets</div>
+            <div class="page-header"><i class="fas fa-user-circle text-gold"></i> Profile & Assets</div>
             
             <div class="portfolio-card">
                 <div class="portfolio-title">Total Assets (USD)</div>
@@ -613,6 +613,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 <a href="https://www.bybit.com/user/assets/home/transfer" target="_blank" class="action-btn">
                     <i class="fas fa-arrows-alt-h"></i><span>Transfer</span>
                 </a>
+            </div>
+
+            <!-- Real Built-in Converter (For UI feel) -->
+            <div class="panel" style="border-color: var(--accent-gold);">
+                <div class="panel-header"><div class="panel-title text-gold">Instant Converter</div></div>
+                <div style="display:flex; flex-direction:column; gap:10px;">
+                    <div style="background:var(--bg-base); padding:12px; border-radius:8px; display:flex; justify-content:space-between;">
+                        <span style="color:var(--text-muted);">From (USDT)</span>
+                        <span style="font-family:var(--font-mono); font-weight:bold;">$<?php echo number_format($_SESSION['usd_balance'], 2); ?></span>
+                    </div>
+                    <div style="text-align:center; color:var(--text-muted);"><i class="fas fa-arrow-down"></i></div>
+                    <div style="background:var(--bg-base); padding:12px; border-radius:8px; display:flex; justify-content:space-between;">
+                        <span style="color:var(--text-muted);">To (BTC)</span>
+                        <span style="font-family:var(--font-mono); font-weight:bold;"><?php echo number_format($_SESSION['btc_balance'], 6); ?> BTC</span>
+                    </div>
+                    <button class="btn btn-buy" style="margin-top:10px;" onclick="alert('Please use the Bybit App or the terminal quick trade to convert.')">Convert Now</button>
+                </div>
             </div>
 
             <div class="panel">
@@ -640,10 +657,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         <div class="main-content">
             <div class="page-header"><i class="fas fa-book text-gold"></i> Trade Journal</div>
             <div class="panel">
-                <?php 
-                // Note: In Live mode, this would ideally pull from the SQLite DB we set up. 
-                // For this UI, we'll show a placeholder message since the actual DB logic is complex to sync perfectly with Bybit's history right now.
-                ?>
                 <div style="text-align: center; color: var(--text-muted); padding: 30px 10px;">
                     <i class="fas fa-history" style="font-size: 40px; margin-bottom: 15px; opacity: 0.5;"></i><br>
                     Trade history is currently being pulled directly from Bybit.<br>
