@@ -387,9 +387,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         
         .main-content { flex: 1; display: flex; flex-direction: column; overflow-y: auto; padding: 15px; gap: 15px; height: 100%; }
         
-        /* BYBIT STYLE UI STYLES */
+        /* BYBIT UI STYLES */
         .bybit-top-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; }
-        .bybit-search { background: #1a1d24; border-radius: 20px; padding: 8px 15px; display: flex; align-items: center; gap: 10px; flex: 1; margin: 0 15px; color: var(--text-muted); font-size: 14px; }
+        .bybit-search { background: #f2f2f2; color: #000; border-radius: 20px; padding: 8px 15px; display: flex; align-items: center; gap: 10px; flex: 1; margin: 0 15px; font-size: 14px; font-weight: 600; }
         .bybit-icon-btn { font-size: 20px; color: var(--text-main); cursor: pointer; }
         
         .bybit-categories { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 15px; scrollbar-width: none; }
@@ -406,7 +406,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         .bybit-quick-actions { display: flex; justify-content: space-between; margin-bottom: 25px; }
         .bybit-action-item { display: flex; flex-direction: column; align-items: center; gap: 8px; cursor: pointer; }
         .bybit-action-icon { width: 50px; height: 50px; background: #1a1d24; border-radius: 50%; display: flex; justify-content: center; align-items: center; font-size: 20px; color: var(--text-main); position: relative; }
-        .bybit-action-label { font-size: 12px; color: var(--text-muted); }
+        .bybit-action-label { font-size: 12px; color: var(--text-main); }
         .bybit-badge { position: absolute; top: -5px; right: -5px; background: var(--accent-gold); color: #000; font-size: 9px; font-weight: bold; padding: 2px 5px; border-radius: 4px; }
         
         .bybit-grid-2x2 { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; margin-bottom: 20px; }
@@ -433,7 +433,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         .bybit-market-price { font-weight: 600; font-size: 14px; font-family: var(--font-mono); }
         .bybit-market-btn { background: var(--accent-green); color: #fff; border: none; padding: 6px 12px; border-radius: 6px; font-size: 12px; font-weight: 600; margin-top: 4px; }
 
-        /* TERMINAL STYLES */
+        /* TERMINAL STYLES (Do not touch Professor AI) */
         .top-bar { display: flex; justify-content: space-between; align-items: center; padding-bottom: 10px; flex-shrink: 0; }
         .ticker-info { display: flex; align-items: baseline; gap: 15px; }
         .ticker-symbol { font-size: 24px; font-weight: 700; display: flex; align-items: center; gap: 10px; }
@@ -542,15 +542,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 
     <div class="sidebar">
         <div class="sidebar-logo">F</div>
-        <a href="index.php" class="nav-item <?php echo ($view === 'terminal' && $page !== 'ai_chat') ? 'active' : ''; ?>"><i class="fas fa-chart-line"></i></a>
-        <a href="?view=markets" class="nav-item <?php echo ($view === 'markets') ? 'active' : ''; ?>"><i class="fas fa-globe"></i></a>
-        <a href="?view=portfolio" class="nav-item <?php echo ($view === 'portfolio') ? 'active' : ''; ?>"><i class="fas fa-user-circle"></i></a>
-        <a href="?view=journal" class="nav-item <?php echo ($view === 'journal') ? 'active' : ''; ?>"><i class="fas fa-book"></i></a>
-        <a href="?page=ai_chat" class="nav-item <?php echo ($page === 'ai_chat') ? 'active' : ''; ?>"><i class="fas fa-graduation-cap"></i></a>
-        <a href="?view=settings" class="nav-item <?php echo ($view === 'settings') ? 'active' : ''; ?>"><i class="fas fa-cog"></i></a>
+        <a href="index.php?view=home" class="nav-item <?php echo ($view === 'home') ? 'active' : ''; ?>"><i class="fas fa-home"></i></a>
+        <a href="index.php?view=markets" class="nav-item <?php echo ($view === 'markets') ? 'active' : ''; ?>"><i class="fas fa-chart-line"></i></a>
+        <a href="index.php" class="nav-item <?php echo ($view === 'terminal' && $page !== 'ai_chat') ? 'active' : ''; ?>"><i class="fas fa-exchange-alt"></i></a>
+        <a href="index.php?view=assets" class="nav-item <?php echo ($view === 'assets') ? 'active' : ''; ?>"><i class="fas fa-wallet"></i></a>
+        <a href="index.php?page=ai_chat" class="nav-item <?php echo ($page === 'ai_chat') ? 'active' : ''; ?>"><i class="fas fa-graduation-cap"></i></a>
+        <a href="index.php?view=settings" class="nav-item <?php echo ($view === 'settings') ? 'active' : ''; ?>"><i class="fas fa-cog"></i></a>
     </div>
 
     <?php if ($page === 'ai_chat'): ?>
+        <!-- PROFESSOR AI (Do not touch) -->
         <div class="chat-page-wrapper">
             <div class="chat-container">
                 <div class="chat-header">
@@ -576,14 +577,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             </div>
         </div>
 
-    <?php elseif ($view === 'markets'): ?>
-        <!-- BYBIT STYLE MARKET RADAR PAGE -->
+    <?php elseif ($view === 'home'): ?>
+        <!-- BYBIT HOME PAGE -->
         <div class="main-content" style="background: var(--bg-base);">
             <div class="bybit-top-bar">
                 <i class="fas fa-user-circle bybit-icon-btn" style="font-size: 32px; color: var(--text-muted);"></i>
                 <div class="bybit-search">
                     <i class="fas fa-search"></i>
-                    <span>LINK/USDT</span>
+                    <span>MNT/USDT</span>
                 </div>
                 <i class="fas fa-expand bybit-icon-btn"></i>
                 <i class="fas fa-gift bybit-icon-btn" style="margin-left: 15px;"></i>
@@ -599,16 +600,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             </div>
 
             <div class="bybit-asset-card">
-                <div class="bybit-asset-title">
-                    Total Assets <i class="fas fa-eye"></i>
-                </div>
-                <div class="bybit-asset-value">
+                <div class="bybit-asset-title">Total Assets <i class="fas fa-eye"></i></div>
+                <div class="bybit-asset-value" id="home-total-assets">
                     $<?php echo number_format($_SESSION['usd_balance'] + ($_SESSION['btc_balance'] * 48714.50), 2); ?> 
                     <span style="font-size: 16px; color: var(--text-muted); margin-left: 5px;">USD <i class="fas fa-caret-down"></i></span>
                 </div>
-                <div class="bybit-asset-pnl">
-                    Today's P&L +0.55 USD (+5.56%) <i class="fas fa-chevron-down"></i>
-                </div>
+                <div class="bybit-asset-pnl">Today's P&L +0.30 USD (+3.03%) <i class="fas fa-chevron-down"></i></div>
                 <button class="bybit-deposit-btn" onclick="window.location.href='https://www.bybit.com/user/assets/home/deposit'">Deposit</button>
             </div>
 
@@ -640,43 +637,43 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 
             <div class="bybit-grid-2x2">
                 <div class="bybit-card">
-                    <div class="bybit-card-header">Stock <i class="fas fa-chevron-right" style="color:var(--text-muted); font-size:12px;"></i></div>
+                    <div class="bybit-card-header">ARK Holdings <i class="fas fa-chevron-right" style="color:var(--text-muted); font-size:12px;"></i></div>
                     <div class="bybit-coin-row">
                         <div class="bybit-coin-info">
-                            <div class="bybit-coin-icon" style="background:#fff; color:#000;">A</div>
-                            <div class="bybit-coin-symbol">ANTUSDT</div>
+                            <div class="bybit-coin-icon" style="background:#000; color:#fff;">A</div>
+                            <div class="bybit-coin-symbol">AMD</div>
                         </div>
-                        <div class="bybit-coin-change text-green">+6.05%</div>
+                        <div class="bybit-coin-change text-red">-1.88%</div>
                     </div>
                 </div>
                 <div class="bybit-card">
                     <div class="bybit-card-header">Semiconductors <i class="fas fa-chevron-right" style="color:var(--text-muted); font-size:12px;"></i></div>
                     <div class="bybit-coin-row">
                         <div class="bybit-coin-info">
-                            <div class="bybit-coin-icon" style="background:#000; color:#fff;">AMD</div>
-                            <div class="bybit-coin-symbol">AMD</div>
+                            <div class="bybit-coin-icon" style="background:#cc0000; color:#fff;">A</div>
+                            <div class="bybit-coin-symbol">AVGO</div>
                         </div>
-                        <div class="bybit-coin-change text-green">+3.76%</div>
+                        <div class="bybit-coin-change text-red">-1.82%</div>
                     </div>
                 </div>
                 <div class="bybit-card">
                     <div class="bybit-card-header">AI <i class="fas fa-chevron-right" style="color:var(--text-muted); font-size:12px;"></i></div>
                     <div class="bybit-coin-row">
                         <div class="bybit-coin-info">
-                            <div class="bybit-coin-icon" style="background:#2962ff; color:#fff;">C</div>
-                            <div class="bybit-coin-symbol">CRWV</div>
+                            <div class="bybit-coin-icon" style="background:#fff; color:#000;">A</div>
+                            <div class="bybit-coin-symbol">ANT</div>
                         </div>
-                        <div class="bybit-coin-change text-green">+4.93%</div>
+                        <div class="bybit-coin-change text-red">-0.94%</div>
                     </div>
                 </div>
                 <div class="bybit-card">
-                    <div class="bybit-card-header">Memory <i class="fas fa-chevron-right" style="color:var(--text-muted); font-size:12px;"></i></div>
+                    <div class="bybit-card-header">50% Fees <i class="fas fa-chevron-right" style="color:var(--text-muted); font-size:12px;"></i></div>
                     <div class="bybit-coin-row">
                         <div class="bybit-coin-info">
-                            <div class="bybit-coin-icon" style="background:#0076ce; color:#fff;">D</div>
-                            <div class="bybit-coin-symbol">DELL</div>
+                            <div class="bybit-coin-icon" style="background:#f7931a; color:#fff;">₿</div>
+                            <div class="bybit-coin-symbol">BTC/USDC</div>
                         </div>
-                        <div class="bybit-coin-change text-green">+2.70%</div>
+                        <div class="bybit-coin-change text-green">+2.55%</div>
                     </div>
                 </div>
             </div>
@@ -690,7 +687,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             </div>
             
             <div class="bybit-tabs" style="border-bottom:none; margin-bottom:0;">
-                <div class="bybit-tab" style="background:#1a1d24; border-radius:15px; padding:5px 15px; font-size:12px;">Crypto</div>
+                <div class="bybit-tab" style="background:#1a1d24; border-radius:15px; padding:5px 15px; font-size:12px; color:#fff;">Crypto</div>
                 <div class="bybit-tab" style="font-size:12px;">Tokenized Stocks</div>
                 <div class="bybit-tab" style="font-size:12px;">New</div>
                 <div class="bybit-tab" style="font-size:12px;">Gainers</div>
@@ -706,7 +703,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                         </div>
                     </div>
                     <div class="bybit-market-right">
-                        <div class="bybit-market-price" id="mkt-btc-price">50,664.2</div>
+                        <div class="bybit-market-price" id="mkt-btc-price">48,714.5</div>
                         <div class="bybit-market-btn" style="background:var(--accent-green);" id="mkt-btc-change">+9.06%</div>
                     </div>
                 </div>
@@ -728,82 +725,134 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             <div style="height: 80px;"></div>
         </div>
 
-    <?php elseif ($view === 'portfolio'): ?>
-        <!-- PREMIUM PROFILE & CONVERTER PAGE -->
-        <div class="main-content">
-            <div class="page-header"><i class="fas fa-user-circle text-gold"></i> Profile & Assets</div>
-            
-            <div class="portfolio-card" style="background: linear-gradient(145deg, #1a1810 0%, var(--bg-panel) 100%); border: 1px solid var(--accent-gold); padding: 20px; border-radius: 16px; margin-bottom: 20px; text-align: center; box-shadow: 0 8px 30px rgba(243, 186, 47, 0.1);">
-                <div class="portfolio-title" style="font-size: 14px; color: var(--text-muted); margin-bottom: 10px;">Total Assets (USD)</div>
-                <div class="portfolio-value" style="font-size: 36px; font-family: var(--font-mono); font-weight: bold; color: var(--accent-gold); margin-bottom: 10px;">$<?php echo number_format($_SESSION['usd_balance'] + ($_SESSION['btc_balance'] * 48714.50), 2); ?></div>
-                <div style="font-size:13px; color:var(--text-muted);">Est. Value in BTC: <?php echo number_format($_SESSION['btc_balance'], 6); ?> BTC</div>
-            </div>
-
-            <div class="action-grid" style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 20px;">
-                <a href="https://www.bybit.com/p2p/" target="_blank" class="action-btn" style="background: var(--bg-panel); border: 1px solid var(--border-color); border-radius: 12px; padding: 15px 10px; text-align: center; text-decoration: none; color: var(--text-main); display: flex; flex-direction: column; align-items: center; gap: 8px; transition: 0.2s;">
-                    <i class="fas fa-exchange-alt" style="font-size: 20px; color: var(--accent-gold);"></i><span style="font-size: 11px; font-weight: 600;">P2P</span>
-                </a>
-                <a href="https://www.bybit.com/user/assets/home/deposit" target="_blank" class="action-btn" style="background: var(--bg-panel); border: 1px solid var(--border-color); border-radius: 12px; padding: 15px 10px; text-align: center; text-decoration: none; color: var(--text-main); display: flex; flex-direction: column; align-items: center; gap: 8px; transition: 0.2s;">
-                    <i class="fas fa-arrow-down" style="font-size: 20px; color: var(--accent-gold);"></i><span style="font-size: 11px; font-weight: 600;">Deposit</span>
-                </a>
-                <a href="https://www.bybit.com/user/assets/home/withdraw" target="_blank" class="action-btn" style="background: var(--bg-panel); border: 1px solid var(--border-color); border-radius: 12px; padding: 15px 10px; text-align: center; text-decoration: none; color: var(--text-main); display: flex; flex-direction: column; align-items: center; gap: 8px; transition: 0.2s;">
-                    <i class="fas fa-arrow-up" style="font-size: 20px; color: var(--accent-gold);"></i><span style="font-size: 11px; font-weight: 600;">Withdraw</span>
-                </a>
-                <a href="https://www.bybit.com/user/assets/home/transfer" target="_blank" class="action-btn" style="background: var(--bg-panel); border: 1px solid var(--border-color); border-radius: 12px; padding: 15px 10px; text-align: center; text-decoration: none; color: var(--text-main); display: flex; flex-direction: column; align-items: center; gap: 8px; transition: 0.2s;">
-                    <i class="fas fa-arrows-alt-h" style="font-size: 20px; color: var(--accent-gold);"></i><span style="font-size: 11px; font-weight: 600;">Transfer</span>
-                </a>
-            </div>
-
-            <div class="panel" style="border-color: var(--accent-gold); background: var(--bg-panel); border-radius: 16px; padding: 18px; border: 1px solid var(--accent-gold);">
-                <div class="panel-header" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;"><div class="panel-title text-gold" style="font-size: 13px; color: var(--accent-gold); font-weight: 600; text-transform: uppercase; letter-spacing: 1px;">Instant Converter</div></div>
-                <div style="display:flex; flex-direction:column; gap:10px;">
-                    <div style="background:var(--bg-base); padding:12px; border-radius:8px; display:flex; justify-content:space-between;">
-                        <span style="color:var(--text-muted);">From (USDT)</span>
-                        <span style="font-family:var(--font-mono); font-weight:bold;">$<?php echo number_format($_SESSION['usd_balance'], 2); ?></span>
-                    </div>
-                    <div style="text-align:center; color:var(--text-muted);"><i class="fas fa-arrow-down"></i></div>
-                    <div style="background:var(--bg-base); padding:12px; border-radius:8px; display:flex; justify-content:space-between;">
-                        <span style="color:var(--text-muted);">To (BTC)</span>
-                        <span style="font-family:var(--font-mono); font-weight:bold;"><?php echo number_format($_SESSION['btc_balance'], 6); ?> BTC</span>
-                    </div>
-                    <button class="btn btn-buy" style="margin-top:10px; background: linear-gradient(to right, #0ecb81, #0ba66a); color: #fff; padding: 12px; border: none; border-radius: 8px; font-weight: 600;" onclick="alert('Please use the Bybit App or the terminal quick trade to convert.')">Convert Now</button>
+    <?php elseif ($view === 'markets'): ?>
+        <!-- BYBIT MARKETS PAGE -->
+        <div class="main-content" style="background: var(--bg-base);">
+            <div class="bybit-top-bar">
+                <i class="fas fa-search bybit-icon-btn"></i>
+                <div class="bybit-search" style="background:transparent; color:var(--text-main); flex:1; justify-content:center;">
+                    Markets
                 </div>
+                <i class="fas fa-expand bybit-icon-btn"></i>
             </div>
 
-            <div class="panel" style="margin-top: 15px; background: var(--bg-panel); border-radius: 16px; padding: 18px; border: 1px solid var(--border-color);">
-                <div class="panel-header" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;"><div class="panel-title" style="font-size: 13px; color: var(--text-muted); font-weight: 600; text-transform: uppercase; letter-spacing: 1px;">Wallet Breakdown</div></div>
-                <div class="wallet-grid" style="display: grid; grid-template-columns: 1fr; gap: 10px; margin-bottom: 15px;">
-                    <div class="wallet-item" style="background: rgba(0,0,0,0.3); padding: 12px; border-radius: 8px; border: 1px solid var(--border-color); display:flex; justify-content:space-between; align-items:center;">
+            <div class="bybit-tabs" style="justify-content: space-between; border-bottom: 1px solid #232730;">
+                <div class="bybit-tab active">Favorites</div>
+                <div class="bybit-tab">Spot</div>
+                <div class="bybit-tab">Futures</div>
+                <div class="bybit-tab">Stocks</div>
+                <div class="bybit-tab">Options</div>
+            </div>
+
+            <div class="bybit-market-list" style="margin-top: 15px;">
+                <!-- Dummy data for markets -->
+                <div class="bybit-market-row">
+                    <div class="bybit-market-left">
+                        <div class="bybit-market-icon" style="background:#f7931a;">₿</div>
                         <div>
-                            <span class="wallet-label" style="font-size: 11px; color: var(--text-muted); margin-bottom: 4px; display: block;">USDT Balance (Tether)</span>
-                            <div class="wallet-value" style="font-size: 16px; font-family: var(--font-mono); font-weight: 700; color: var(--text-main);">$<?php echo number_format($_SESSION['usd_balance'], 2); ?></div>
+                            <div class="bybit-market-name">BTC / USDT</div>
+                            <div class="bybit-market-vol">Bitcoin</div>
                         </div>
-                        <i class="fas fa-coins" style="color:var(--accent-green); font-size:24px;"></i>
                     </div>
-                    <div class="wallet-item" style="background: rgba(0,0,0,0.3); padding: 12px; border-radius: 8px; border: 1px solid var(--border-color); display:flex; justify-content:space-between; align-items:center;">
+                    <div class="bybit-market-right">
+                        <div class="bybit-market-price">48,714.5</div>
+                        <div style="color:var(--accent-green); font-size:12px;">+2.43%</div>
+                    </div>
+                </div>
+                <div class="bybit-market-row">
+                    <div class="bybit-market-left">
+                        <div class="bybit-market-icon" style="background:#627eea;">Ξ</div>
                         <div>
-                            <span class="wallet-label" style="font-size: 11px; color: var(--text-muted); margin-bottom: 4px; display: block;">BTC Balance (Bitcoin)</span>
-                            <div class="wallet-value" style="font-size: 16px; font-family: var(--font-mono); font-weight: 700; color: var(--text-main);"><?php echo number_format($_SESSION['btc_balance'], 6); ?></div>
+                            <div class="bybit-market-name">ETH / USDT</div>
+                            <div class="bybit-market-vol">Ethereum</div>
                         </div>
-                        <i class="fab fa-bitcoin" style="color:#f7931a; font-size:24px;"></i>
+                    </div>
+                    <div class="bybit-market-right">
+                        <div class="bybit-market-price">2,654.20</div>
+                        <div style="color:var(--accent-green); font-size:12px;">+1.12%</div>
                     </div>
                 </div>
             </div>
+            <div style="height: 80px;"></div>
         </div>
 
-    <?php elseif ($view === 'journal'): ?>
-        <div class="main-content">
-            <div class="page-header" style="font-size: 24px; font-weight: 700; margin-bottom: 10px; color: var(--text-main); display: flex; justify-content: space-between; align-items: center;"><i class="fas fa-book text-gold"></i> Trade Journal</div>
-            <div class="panel" style="background: var(--bg-panel); border-radius: 16px; padding: 18px; border: 1px solid var(--border-color);">
-                <div style="text-align: center; color: var(--text-muted); padding: 30px 10px;">
-                    <i class="fas fa-history" style="font-size: 40px; margin-bottom: 15px; opacity: 0.5;"></i><br>
-                    Trade history is currently being pulled directly from Bybit.<br>
-                    <a href="https://www.bybit.com/user/assets/order" target="_blank" style="color: var(--accent-gold); margin-top: 10px; display: inline-block;">View Full History on Bybit</a>
+    <?php elseif ($view === 'assets'): ?>
+        <!-- BYBIT ASSETS PAGE -->
+        <div class="main-content" style="background: var(--bg-base);">
+            <div class="bybit-top-bar" style="justify-content: flex-start; gap: 15px;">
+                <i class="fas fa-user-circle bybit-icon-btn" style="font-size: 32px; color: var(--text-muted);"></i>
+                <div style="font-weight: bold; font-size: 16px;">jac***@*...</div>
+                <i class="fas fa-chevron-down bybit-icon-btn" style="font-size: 14px; margin-left: 5px;"></i>
+                <i class="fas fa-bars bybit-icon-btn" style="margin-left: auto;"></i>
+            </div>
+
+            <div class="bybit-asset-card">
+                <div class="bybit-asset-title">Total Assets <i class="fas fa-eye"></i></div>
+                <div class="bybit-asset-value">
+                    $<?php echo number_format($_SESSION['usd_balance'] + ($_SESSION['btc_balance'] * 48714.50), 2); ?> 
+                    <span style="font-size: 16px; color: var(--text-muted); margin-left: 5px;">USD <i class="fas fa-caret-down"></i></span>
+                </div>
+                <div style="font-size: 14px; color: var(--text-muted); margin-bottom: 10px;">≈ <?php echo number_format($_SESSION['btc_balance'], 6); ?> BTC</div>
+                <div class="bybit-asset-pnl">Today's P&L +0.15 USD (+1.52%) <i class="fas fa-chevron-right" style="font-size:10px;"></i></div>
+            </div>
+
+            <div style="display: flex; gap: 20px; margin-bottom: 20px;">
+                <div>
+                    <div style="color: var(--text-muted); font-size: 12px; margin-bottom: 5px;">Available balance</div>
+                    <div style="font-family: var(--font-mono); font-weight: bold; font-size: 16px;">$<?php echo number_format($_SESSION['usd_balance'], 2); ?> USD</div>
+                </div>
+                <div>
+                    <div style="color: var(--text-muted); font-size: 12px; margin-bottom: 5px;">In Use</div>
+                    <div style="font-family: var(--font-mono); font-weight: bold; font-size: 16px;">0.00 USD</div>
                 </div>
             </div>
+
+            <div class="bybit-quick-actions" style="justify-content: flex-start; gap: 30px;">
+                <div class="bybit-action-item">
+                    <div class="bybit-action-icon" style="background:#f7931a;"><i class="fas fa-arrow-down" style="color:#fff;"></i></div>
+                    <div class="bybit-action-label">Deposit</div>
+                </div>
+                <div class="bybit-action-item">
+                    <div class="bybit-action-icon" style="background:#1a1d24;"><i class="fas fa-arrow-up"></i></div>
+                    <div class="bybit-action-label">Withdraw</div>
+                </div>
+                <div class="bybit-action-item">
+                    <div class="bybit-action-icon" style="background:#1a1d24;"><i class="fas fa-exchange-alt"></i></div>
+                    <div class="bybit-action-label">Transfer</div>
+                </div>
+                <div class="bybit-action-item">
+                    <div class="bybit-action-icon" style="background:#1a1d24;"><i class="fas fa-sync-alt"></i></div>
+                    <div class="bybit-action-label">Convert</div>
+                </div>
+            </div>
+
+            <div style="background: #111318; border-radius: 12px; padding: 15px; margin-bottom: 20px; border: 1px solid #232730; display:flex; align-items:center; gap:15px;">
+                <div style="font-size: 24px;">🏆</div>
+                <div style="font-weight: 600; font-size: 14px;">Your 2026 Recap is ready. Check now.</div>
+            </div>
+
+            <div class="bybit-tabs" style="justify-content: space-between; border-bottom: 1px solid #232730;">
+                <div class="bybit-tab">Asset</div>
+                <div class="bybit-tab active">Account</div>
+                <div class="bybit-tab" style="margin-left:auto; font-size:16px;"><i class="fas fa-chart-pie"></i></div>
+                <div class="bybit-tab" style="font-size:16px;"><i class="fas fa-cog"></i></div>
+            </div>
+
+            <div style="margin-top: 20px;">
+                <div style="display:flex; justify-content:space-between; font-weight:bold; font-size:16px; margin-bottom: 10px;">
+                    <span>Unified Trading</span>
+                    <span><?php echo number_format($_SESSION['usd_balance'], 2); ?> USD</span>
+                </div>
+                <div style="display:flex; justify-content:space-between; font-weight:bold; font-size:16px; margin-bottom: 10px;">
+                    <span>Funding</span>
+                    <span>0.00 USD</span>
+                </div>
+            </div>
+            <div style="height: 80px;"></div>
         </div>
 
     <?php elseif ($view === 'settings'): ?>
+        <!-- SETTINGS PAGE -->
         <div class="main-content">
             <div class="page-header" style="font-size: 24px; font-weight: 700; margin-bottom: 10px; color: var(--text-main); display: flex; justify-content: space-between; align-items: center;"><i class="fas fa-cog text-muted"></i> Terminal Settings</div>
             <div class="panel" style="background: var(--bg-panel); border-radius: 16px; padding: 18px; border: 1px solid var(--border-color);">
@@ -824,7 +873,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         </div>
 
     <?php else: ?>
-        <!-- MAIN TERMINAL PAGE -->
+        <!-- MAIN TERMINAL PAGE (Trade) -->
         <div class="main-content">
             <?php if ($balanceError): ?>
                 <div style="background: #f6465d; color: white; padding: 15px; border-radius: 8px; font-weight: bold; margin-bottom: 10px;">
@@ -894,6 +943,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                         </div>
                     </div>
 
+                    <!-- PROFESSOR AI PANEL (DO NOT TOUCH) -->
                     <div class="panel ai-panel">
                         <div class="panel-header">
                             <div class="panel-title"><i class="fas fa-robot"></i> Quant AI Advisor</div>
@@ -921,7 +971,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                         <button class="btn-alert" onclick="setAlert()">Set Alert</button>
                     </div>
 
-                    <!-- NEW LIVE CONVERTER PANEL -->
+                    <!-- LIVE CONVERTER PANEL -->
                     <div class="panel" style="border: 1px solid rgba(14, 203, 129, 0.4); background: linear-gradient(180deg, rgba(14, 203, 129, 0.05) 0%, var(--bg-panel) 100%); flex-shrink: 0;">
                         <div class="panel-header"><div class="panel-title" style="color: var(--accent-green);"><i class="fas fa-exchange-alt"></i> Live Converter</div></div>
                         
@@ -987,15 +1037,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         let wsReconnectTimer = null;
         let isTabActive = true;
 
-        // --- MARKET PAGE SPECIFIC WEBSOCKET (Runs only on Markets View) ---
-        if (window.location.search.includes('view=markets')) {
+        // --- HOME / MARKETS PAGE LIVE PRICE TICKER ---
+        if (window.location.search.includes('view=home') || window.location.search.includes('view=markets')) {
             const mktWs = new WebSocket('wss://stream.bybit.com/v5/public/spot');
             mktWs.onopen = () => {
                 mktWs.send(JSON.stringify({ "op": "subscribe", "args": ["tickers.BTCUSDT", "tickers.SOLUSDT"] }));
             };
             mktWs.onmessage = (event) => {
                 const data = JSON.parse(event.data);
-                if (data.topic === 'tickers.BTCUSDT') {
+                if (data.topic === 'tickers.BTCUSDT' && document.getElementById('mkt-btc-price')) {
                     const price = parseFloat(data.data.lastPrice).toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
                     const change = (parseFloat(data.data.price24hPcnt) * 100).toFixed(2);
                     document.getElementById('mkt-btc-price').innerText = price;
@@ -1003,7 +1053,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                     changeEl.innerText = (change > 0 ? '+' : '') + change + '%';
                     changeEl.style.background = change >= 0 ? 'var(--accent-green)' : 'var(--accent-red)';
                 }
-                if (data.topic === 'tickers.SOLUSDT') {
+                if (data.topic === 'tickers.SOLUSDT' && document.getElementById('mkt-sol-price')) {
                     const price = parseFloat(data.data.lastPrice).toFixed(2);
                     const change = (parseFloat(data.data.price24hPcnt) * 100).toFixed(2);
                     document.getElementById('mkt-sol-price').innerText = price;
@@ -1324,12 +1374,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         // ==========================================
         // iOS DYNAMIC ISLAND & LOCK SCREEN MEDIA CONTROLS
         // ==========================================
-        
-        // 1. Create a silent audio track to keep the session alive
         const silentAudio = new Audio('data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA');
         silentAudio.loop = true;
 
-        // 2. The function to update the media session info
         function updateMediaSession(price, equity) {
             if ('mediaSession' in navigator) {
                 navigator.mediaSession.metadata = new MediaMetadata({
@@ -1344,30 +1391,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                     ]
                 });
 
-                navigator.mediaSession.setActionHandler('play', () => { 
-                    silentAudio.play(); 
-                    navigator.mediaSession.playbackState = "playing";
-                });
-                navigator.mediaSession.setActionHandler('pause', () => { 
-                    silentAudio.pause(); 
-                    navigator.mediaSession.playbackState = "paused";
-                });
-                navigator.mediaSession.setActionHandler('previoustrack', () => {
-                    // Optional: Refresh price
-                });
-                navigator.mediaSession.setActionHandler('nexttrack', () => {
-                    // Optional: Refresh price
-                });
+                navigator.mediaSession.setActionHandler('play', () => { silentAudio.play(); navigator.mediaSession.playbackState = "playing"; });
+                navigator.mediaSession.setActionHandler('pause', () => { silentAudio.pause(); navigator.mediaSession.playbackState = "paused"; });
             }
         }
 
-        // 3. Start the session when the user first clicks anywhere on the page
         document.body.addEventListener('click', function initMediaSession() {
             if ('mediaSession' in navigator && silentAudio.paused) {
                 silentAudio.play().then(() => {
                     navigator.mediaSession.playbackState = "playing";
                     document.body.removeEventListener('click', initMediaSession);
-                }).catch(e => console.log("Audio play blocked by browser", e));
+                }).catch(e => console.log("Audio play blocked", e));
             }
         }, { once: false });
     </script>
