@@ -65,6 +65,7 @@ if (!isset($_SESSION['usd_balance'])) {
     $_SESSION['price_alerts'] = [];
     $_SESSION['is_demo'] = true; 
 }
+// Ensure open_binary is always an array to prevent errors
 if (!isset($_SESSION['open_binary'])) { $_SESSION['open_binary'] = []; }
 
 $view = $_GET['view'] ?? 'terminal';
@@ -76,32 +77,57 @@ $isDemo = $_SESSION['is_demo'];
 // ==========================================
 function getApiCredentials($isDemo) {
     if ($isDemo) {
-        return ['key' => $_ENV['BYBIT_DEMO_API_KEY'] ?? '', 'secret' => $_ENV['BYBIT_DEMO_SECRET_KEY'] ?? '', 'url' => 'https://api-demo.bybit.com'];
+        return [
+            'key' => $_ENV['BYBIT_DEMO_API_KEY'] ?? '', 
+            'secret' => $_ENV['BYBIT_DEMO_SECRET_KEY'] ?? '', 
+            'url' => 'https://api-demo.bybit.com'
+        ];
     } else {
-        return ['key' => $_ENV['BYBIT_API_KEY'] ?? '', 'secret' => $_ENV['BYBIT_SECRET_KEY'] ?? '', 'url' => 'https://api.bybit.com'];
+        return [
+            'key' => $_ENV['BYBIT_API_KEY'] ?? '', 
+            'secret' => $_ENV['BYBIT_SECRET_KEY'] ?? '', 
+            'url' => 'https://api.bybit.com'
+        ];
     }
 }
 
 function getBybitBalance($isDemo) {
     $creds = getApiCredentials($isDemo);
     $apiKey = $creds['key']; $apiSecret = $creds['secret']; $baseUrl = $creds['url'];
+
     if (empty($apiKey) || empty($apiSecret)) return ['error' => 'Missing API Keys'];
+
     $timeCh = curl_init($baseUrl . "/v5/market/time");
-    curl_setopt($timeCh, CURLOPT_RETURNTRANSFER, true); curl_setopt($timeCh, CURLOPT_TIMEOUT, 5);
-    $timeResponse = curl_exec($timeCh); curl_close($timeCh);
+    curl_setopt($timeCh, CURLOPT_RETURNTRANSFER, true);
+    curl_setopt($timeCh, CURLOPT_TIMEOUT, 5);
+    $timeResponse = curl_exec($timeCh);
+    curl_close($timeCh);
+    
     if(!$timeResponse) return ['error' => 'Connection failed'];
+    
     $timeResult = json_decode($timeResponse, true);
     $timestamp = isset($timeResult['time']) ? $timeResult['time'] : round(microtime(true) * 1000);
-    $recvWindow = "20000"; $queryString = "accountType=UNIFIED";
+    
+    $recvWindow = "20000"; 
+    $queryString = "accountType=UNIFIED";
     $signatureStr = $timestamp . $apiKey . $recvWindow . $queryString;
     $signature = hash_hmac('sha256', $signatureStr, $apiSecret);
+
     $endpoint = $baseUrl . "/v5/account/wallet-balance?" . $queryString;
     $ch = curl_init($endpoint);
-    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true); curl_setopt($ch, CURLOPT_TIMEOUT, 5);
-    curl_setopt($ch, CURLOPT_HTTPHEADER, ['X-BAPI-API-KEY: ' . $apiKey, 'X-BAPI-SIGN: ' . $signature, 'X-BAPI-TIMESTAMP: ' . $timestamp, 'X-BAPI-RECV-WINDOW: ' . $recvWindow, 'X-BAPI-SIGN-TYPE: 2', 'Content-Type: application/json']);
-    $response = curl_exec($ch); curl_close($ch);
+    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+    curl_setopt($ch, CURLOPT_TIMEOUT, 5);
+    curl_setopt($ch, CURLOPT_HTTPHEADER, [
+        'X-BAPI-API-KEY: ' . $apiKey, 'X-BAPI-SIGN: ' . $signature,
+        'X-BAPI-TIMESTAMP: ' . $timestamp, 'X-BAPI-RECV-WINDOW: ' . $recvWindow,
+        'X-BAPI-SIGN-TYPE: 2', 'Content-Type: application/json'
+    ]);
+    $response = curl_exec($ch);
+    curl_close($ch);
+    
     if(!$response) return ['error' => 'Fetch failed'];
     $result = json_decode($response, true);
+
     if (isset($result['retCode']) && $result['retCode'] === 0) {
         $usd = 0.00; $btc = 0.00000000;
         $coins = $result['result']['list'][0]['coin'] ?? [];
@@ -117,8 +143,12 @@ function getBybitBalance($isDemo) {
 $balanceError = null;
 if (time() - $_SESSION['last_balance_fetch'] > 15) {
     $liveBal = getBybitBalance($isDemo);
-    if (isset($liveBal['error'])) { $balanceError = $liveBal['error']; } 
-    else if ($liveBal !== null) { $_SESSION['usd_balance'] = $liveBal['usd']; $_SESSION['btc_balance'] = $liveBal['btc']; }
+    if (isset($liveBal['error'])) {
+        $balanceError = $liveBal['error'];
+    } else if ($liveBal !== null) {
+        $_SESSION['usd_balance'] = $liveBal['usd'];
+        $_SESSION['btc_balance'] = $liveBal['btc'];
+    }
     $_SESSION['last_balance_fetch'] = time();
 }
 
@@ -156,11 +186,17 @@ class FFB_Quant_Engine {
         $rsi = $this->calculateRSI($close1m);
         $signal = "WAIT"; $status = "SCANNING"; $confidence = 50; $reason = "Analyzing...";
         
-        if ($trend1m === 'BULL' && $trend5m === 'BULL') { $signal = "BUY"; $confidence = 85; $reason = "Strong BULLISH momentum on 1m and 5m."; $status = "CONFIRMED"; } 
-        elseif ($trend1m === 'BEAR' && $trend5m === 'BEAR') { $signal = "SELL"; $confidence = 85; $reason = "Strong BEARISH momentum on 1m and 5m."; $status = "CONFIRMED"; } 
-        else { $signal = "WAIT"; $reason = "Conflicting timeframes. High risk of chop."; $confidence = 30; }
+        if ($trend1m === 'BULL' && $trend5m === 'BULL') {
+            $signal = "BUY"; $confidence = 85; $reason = "Strong BULLISH momentum on 1m and 5m."; $status = "CONFIRMED";
+        } elseif ($trend1m === 'BEAR' && $trend5m === 'BEAR') {
+            $signal = "SELL"; $confidence = 85; $reason = "Strong BEARISH momentum on 1m and 5m."; $status = "CONFIRMED";
+        } else { 
+            $signal = "WAIT"; $reason = "Conflicting timeframes. High risk of chop."; $confidence = 30; 
+        }
+        
         if ($rsi > 75) { $reason .= " Warning: Overbought RSI."; if($signal == 'BUY') $status = 'SETUP'; }
         elseif ($rsi < 25) { $reason .= " Warning: Oversold RSI."; if($signal == 'SELL') $status = 'SETUP'; }
+
         return ['signal' => $signal, 'status' => $status, 'confidence' => round($confidence), 'reason' => $reason, 'price' => $currentPrice, 'rsi' => round($rsi, 1)];
     }
 }
@@ -170,19 +206,32 @@ if (isset($_GET['action']) && $_GET['action'] === 'analyze') { $engine = new FFB
 // 5. SMART GROQ CHAT (PROFESSOR FELIX)
 // ==========================================
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'chat') {
-    $userMessage = trim($_POST['message']); $currentTf = $_POST['timeframe'] ?? '1m'; $imageData = $_POST['image_data'] ?? ''; $apiKey = $_ENV['GROQ_API_KEY'] ?? '';
+    $userMessage = trim($_POST['message']); $currentTf = $_POST['timeframe'] ?? '1m'; 
+    $imageData = $_POST['image_data'] ?? ''; $apiKey = $_ENV['GROQ_API_KEY'] ?? '';
     if (empty($apiKey)) { echo json_encode(["reply" => "Mr. Felix, please add your Groq API key."]); exit; }
+    
     $userContent = [];
-    if (!empty($userMessage)) { $userContent[] = ["type" => "text", "text" => $userMessage]; } else if (empty($imageData)) { $userContent[] = ["type" => "text", "text" => "Analyze this chart."]; }
+    if (!empty($userMessage)) { $userContent[] = ["type" => "text", "text" => $userMessage]; } 
+    else if (empty($imageData)) { $userContent[] = ["type" => "text", "text" => "Analyze this chart."]; }
     if (!empty($imageData)) { $userContent[] = ["type" => "image_url", "image_url" => ["url" => $imageData]]; }
+    
     $_SESSION['chat_history'][] = ["role" => "user", "content" => $userMessage ?: "[Image Uploaded]"];
-    $systemPrompt = "You are Professor Felix, Mr. Felix's elite quantitative trading advisor and senior software engineer. Address him as Mr. Felix. Keep answers highly intelligent, precise, and actionable. Do not use markdown like ** or #. Use plain text. Current timeframe: {$currentTf}. You are running inside his custom PHP terminal.";
+    
+    $systemPrompt = "You are Professor Felix, Mr. Felix's elite quantitative trading advisor and senior software engineer. Address him as Mr. Felix. Keep answers highly intelligent, precise, and actionable. Do not use markdown like ** or #. Use plain text. Current timeframe: {$currentTf}. You are running inside his custom PHP terminal. Analyze market structure, risk management, and help him build his wealth.";
+    
     $data = [ "model" => "qwen/qwen3.8-27b", "messages" => array_merge([["role" => "system", "content" => $systemPrompt]], array_slice($_SESSION['chat_history'], -5), [["role" => "user", "content" => $userContent]]), "max_tokens" => 900 ];
+    
     $ch = curl_init("https://api.groq.com/openai/v1/chat/completions");
     curl_setopt($ch, CURLOPT_RETURNTRANSFER, true); curl_setopt($ch, CURLOPT_POST, true); curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($data));
     curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json', 'Authorization: Bearer ' . $apiKey]);
-    $response = curl_exec($ch); curl_close($ch); $result = json_decode($response, true);
-    if (isset($result['choices'][0]['message']['content'])) { $reply = $result['choices'][0]['message']['content']; $_SESSION['chat_history'][] = ["role" => "assistant", "content" => $reply]; echo json_encode(["reply" => $reply]); } else { echo json_encode(["reply" => "Error connecting to AI."]); }
+    $response = curl_exec($ch); curl_close($ch);
+    $result = json_decode($response, true);
+    if (isset($result['choices'][0]['message']['content'])) { 
+        $reply = $result['choices'][0]['message']['content'];
+        $_SESSION['chat_history'][] = ["role" => "assistant", "content" => $reply];
+        echo json_encode(["reply" => $reply]); 
+    } 
+    else { echo json_encode(["reply" => "Error connecting to AI."]); }
     exit;
 }
 
@@ -190,23 +239,41 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 // 6. BYBIT SPOT TRADING LOGIC
 // ==========================================
 function executeBybitSpot($side, $amount, $currentPrice, $isDemo) {
-    $creds = getApiCredentials($isDemo); $apiKey = $creds['key']; $apiSecret = $creds['secret']; $baseUrl = $creds['url'];
+    $creds = getApiCredentials($isDemo);
+    $apiKey = $creds['key']; $apiSecret = $creds['secret']; $baseUrl = $creds['url'];
+
     if (empty($apiKey) || empty($apiSecret)) return ["success" => false, "message" => "Missing API Keys"];
+    
     $timeResult = json_decode(file_get_contents($baseUrl . "/v5/market/time"), true);
     $timestamp = isset($timeResult['time']) ? $timeResult['time'] : round(microtime(true) * 1000);
-    $recvWindow = "20000"; $endpoint = $baseUrl . "/v5/order/create"; 
+    $recvWindow = "20000"; 
+    $endpoint = $baseUrl . "/v5/order/create"; 
+    
     $params = ["category" => "spot", "symbol" => "BTCUSDT", "side" => strtoupper($side), "orderType" => "Market"];
+
     if (strtoupper($side) === 'BUY') {
-        $qtyString = number_format((float)$amount, 2, '.', ''); $params['qty'] = $qtyString; $params['marketUnit'] = "quoteCoin";
+        $qtyString = number_format((float)$amount, 2, '.', '');
+        $params['qty'] = $qtyString;
+        $params['marketUnit'] = "quoteCoin";
     } else {
-        $btcQty = (float)$amount * 0.999; $btcQty = floor($btcQty * 1000000) / 1000000; $qtyString = number_format($btcQty, 6, '.', ''); 
-        if ((float)$qtyString <= 0) return ["success" => false, "message" => "Trade amount too small to sell."];
+        $btcQty = (float)$amount * 0.999;
+        $btcQty = floor($btcQty * 1000000) / 1000000;
+        $qtyString = number_format($btcQty, 6, '.', ''); 
+        if ((float)$qtyString <= 0) {
+            return ["success" => false, "message" => "Trade amount too small to sell (below Bybit minimum)."];
+        }
         $params['qty'] = $qtyString;
     }
-    $paramStr = json_encode($params); $signatureStr = $timestamp . $apiKey . $recvWindow . $paramStr; $signature = hash_hmac('sha256', $signatureStr, $apiSecret);
-    $ch = curl_init($endpoint); curl_setopt($ch, CURLOPT_RETURNTRANSFER, true); curl_setopt($ch, CURLOPT_POST, true); curl_setopt($ch, CURLOPT_POSTFIELDS, $paramStr);
+
+    $paramStr = json_encode($params); 
+    $signatureStr = $timestamp . $apiKey . $recvWindow . $paramStr; 
+    $signature = hash_hmac('sha256', $signatureStr, $apiSecret);
+    
+    $ch = curl_init($endpoint);
+    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true); curl_setopt($ch, CURLOPT_POST, true); curl_setopt($ch, CURLOPT_POSTFIELDS, $paramStr);
     curl_setopt($ch, CURLOPT_HTTPHEADER, ['X-BAPI-API-KEY: ' . $apiKey, 'X-BAPI-SIGN: ' . $signature, 'X-BAPI-TIMESTAMP: ' . $timestamp, 'X-BAPI-RECV-WINDOW: ' . $recvWindow, 'X-BAPI-SIGN-TYPE: 2', 'Content-Type: application/json']);
     $response = curl_exec($ch); curl_close($ch); $result = json_decode($response, true);
+    
     if (isset($result['retCode']) && $result['retCode'] === 0) {
         $btcAmount = (strtoupper($side) === 'BUY') ? round($amount / $currentPrice, 6) : $amount;
         return ["success" => true, "message" => ($isDemo ? "DEMO" : "LIVE") . " EXECUTED!", "btc_amount" => $btcAmount];
@@ -215,36 +282,81 @@ function executeBybitSpot($side, $amount, $currentPrice, $isDemo) {
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] !== 'chat') {
-    $action = $_POST['action']; $current_price = floatval($_POST['current_price'] ?? 60000); $trade_amount = floatval($_POST['stake'] ?? 10); 
+    $action = $_POST['action']; $current_price = floatval($_POST['current_price'] ?? 60000);
+    $trade_amount = floatval($_POST['stake'] ?? 10); 
+
     if ($action === 'binary_call' || $action === 'buy') {
         if ($_SESSION['usd_balance'] >= $trade_amount && $trade_amount > 0) {
             $tradeResult = executeBybitSpot("Buy", $trade_amount, $current_price, $isDemo);
             if ($tradeResult['success']) {
-                $btc_bought = $tradeResult['btc_amount']; $tradeId = uniqid();
-                $_SESSION['usd_balance'] -= $trade_amount; $_SESSION['btc_balance'] += $btc_bought;
-                $_SESSION['open_binary'][$tradeId] = ['id' => $tradeId, 'direction' => 'BUY', 'entry_price' => $current_price, 'stake' => $trade_amount, 'btc_amount' => $btc_bought];
+                $btc_bought = $tradeResult['btc_amount'];
+                $tradeId = uniqid();
+                $_SESSION['usd_balance'] -= $trade_amount; 
+                $_SESSION['btc_balance'] += $btc_bought;
+                $_SESSION['open_binary'][$tradeId] = [
+                    'id' => $tradeId, 'direction' => 'BUY', 'entry_price' => $current_price, 
+                    'stake' => $trade_amount, 'btc_amount' => $btc_bought
+                ];
                 $message = $tradeResult['message']; $messageType = "success";
             } else { $message = $tradeResult['message']; $messageType = "error"; }
         } else { $message = "Insufficient USDT."; $messageType = "error"; }
-    } elseif ($action === 'binary_put' || $action === 'sell') {
+    } 
+    elseif ($action === 'binary_put' || $action === 'sell') {
         if ($_SESSION['btc_balance'] > 0) {
-            $btc_to_sell = $_SESSION['btc_balance']; $tradeResult = executeBybitSpot("Sell", $btc_to_sell, $current_price, $isDemo);
+            $btc_to_sell = $_SESSION['btc_balance'];
+            $tradeResult = executeBybitSpot("Sell", $btc_to_sell, $current_price, $isDemo);
             if ($tradeResult['success']) {
-                $usd_earned = $btc_to_sell * $current_price; $_SESSION['usd_balance'] += $usd_earned; $_SESSION['btc_balance'] = 0; $_SESSION['open_binary'] = []; 
+                $usd_earned = $btc_to_sell * $current_price;
+                $_SESSION['usd_balance'] += $usd_earned;
+                $_SESSION['btc_balance'] = 0;
+                $_SESSION['open_binary'] = []; 
                 $message = $tradeResult['message']; $messageType = "success";
             } else { $message = $tradeResult['message']; $messageType = "error"; }
         } else { $message = "No BTC balance."; $messageType = "error"; }
-    } elseif ($action === 'cash_out_binary') {
+    }
+    elseif ($action === 'cash_out_binary') {
         $tradeId = $_POST['trade_id'] ?? '';
         if (isset($_SESSION['open_binary'][$tradeId])) {
-            $bet = $_SESSION['open_binary'][$tradeId]; $tradeResult = executeBybitSpot("Sell", $bet['btc_amount'], $current_price, $isDemo);
+            $bet = $_SESSION['open_binary'][$tradeId]; 
+            $tradeResult = executeBybitSpot("Sell", $bet['btc_amount'], $current_price, $isDemo);
             if ($tradeResult['success']) {
-                $usd_earned = $bet['btc_amount'] * $current_price; $_SESSION['usd_balance'] += $usd_earned; unset($_SESSION['open_binary'][$tradeId]); 
+                $usd_earned = $bet['btc_amount'] * $current_price;
+                $_SESSION['usd_balance'] += $usd_earned; 
+                unset($_SESSION['open_binary'][$tradeId]); 
                 $message = "POSITION CLOSED! Added $" . number_format($usd_earned, 2) . " to balance."; $messageType = "success";
             } else { $message = "Failed: " . $tradeResult['message']; $messageType = "error"; }
         }
     }
-    if (isset($_POST['ajax'])) { header('Content-Type: application/json'); echo json_encode(["success" => ($messageType === "success"), "message" => $message, "open_binary" => $_SESSION['open_binary']]); exit; }
+    elseif ($action === 'cancel_binary') {
+        $tradeId = $_POST['trade_id'] ?? '';
+        if (isset($_SESSION['open_binary'][$tradeId])) {
+            $bet = $_SESSION['open_binary'][$tradeId]; 
+            $tradeResult = executeBybitSpot("Sell", $bet['btc_amount'], $current_price, $isDemo);
+            if ($tradeResult['success']) {
+                $_SESSION['usd_balance'] += ($bet['btc_amount'] * $current_price);
+                unset($_SESSION['open_binary'][$tradeId]);
+                $message = "Cancelled. Sold BTC back to USDT."; $messageType = "success";
+            } else { $message = "Cancel failed: " . $tradeResult['message']; $messageType = "error"; }
+        }
+    }
+    elseif ($action === 'set_alert') {
+        $target = floatval($_POST['target'] ?? 0);
+        $condition = $_POST['condition'] ?? 'above';
+        if ($target > 0) {
+            $_SESSION['price_alerts'][] = ['target' => $target, 'condition' => $condition];
+            $message = "Alert set!"; $messageType = "success";
+        }
+    }
+    
+    if (isset($_POST['ajax'])) {
+        header('Content-Type: application/json'); 
+        echo json_encode([
+            "success" => ($messageType === "success"), 
+            "message" => $message,
+            "open_binary" => $_SESSION['open_binary'] // Pass active trades back to JS
+        ]); 
+        exit;
+    }
 }
 ?>
 <!DOCTYPE html>
@@ -267,28 +379,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         }
         * { box-sizing: border-box; margin: 0; padding: 0; font-family: var(--font-main); -webkit-tap-highlight-color: transparent; }
         body { background-color: var(--bg-base); color: var(--text-main); height: 100vh; height: 100dvh; display: flex; overflow: hidden; font-size: 13px; padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); }
-        
         .sidebar { width: 75px; background: var(--bg-panel); border-right: 1px solid var(--border-color); display: flex; flex-direction: column; align-items: center; padding: 20px 0; gap: 25px; z-index: 10; flex-shrink: 0; }
         .sidebar-logo { width: 45px; height: 45px; background: linear-gradient(135deg, var(--accent-gold), #b8860b); border-radius: 12px; display: flex; align-items: center; justify-content: center; font-weight: 800; color: #000; font-size: 20px; margin-bottom: 20px; box-shadow: 0 0 20px rgba(243, 186, 47, 0.4); }
         .nav-item { color: var(--text-muted); font-size: 20px; cursor: pointer; padding: 14px; border-radius: 10px; transition: all 0.2s; text-decoration: none; display: flex; justify-content: center; width: 50px; }
         .nav-item:hover, .nav-item.active { background: rgba(255,255,255,0.05); color: var(--accent-gold); }
         .nav-item.active { border-left: 3px solid var(--accent-gold); border-radius: 0 10px 10px 0; }
-        
         .main-content { flex: 1; display: flex; flex-direction: column; overflow-y: auto; padding: 15px; gap: 15px; height: 100%; }
-        
-        /* PAGE STYLES */
-        .page-header { font-size: 24px; font-weight: 700; margin-bottom: 10px; color: var(--text-main); display: flex; justify-content: space-between; align-items: center;}
-        .portfolio-card { background: linear-gradient(145deg, #1a1810 0%, var(--bg-panel) 100%); border: 1px solid var(--accent-gold); padding: 20px; border-radius: 16px; margin-bottom: 20px; text-align: center; box-shadow: 0 8px 30px rgba(243, 186, 47, 0.1); }
-        .portfolio-title { font-size: 14px; color: var(--text-muted); margin-bottom: 10px; }
-        .portfolio-value { font-size: 36px; font-family: var(--font-mono); font-weight: bold; color: var(--accent-gold); margin-bottom: 10px; }
-        
-        .action-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 20px; }
-        .action-btn { background: var(--bg-panel); border: 1px solid var(--border-color); border-radius: 12px; padding: 15px 10px; text-align: center; text-decoration: none; color: var(--text-main); display: flex; flex-direction: column; align-items: center; gap: 8px; transition: 0.2s; cursor: pointer; }
-        .action-btn:active { transform: scale(0.95); }
-        .action-btn i { font-size: 20px; color: var(--accent-gold); }
-        .action-btn span { font-size: 11px; font-weight: 600; }
-
-        /* TERMINAL STYLES */
         .top-bar { display: flex; justify-content: space-between; align-items: center; padding-bottom: 10px; flex-shrink: 0; }
         .ticker-info { display: flex; align-items: baseline; gap: 15px; }
         .ticker-symbol { font-size: 24px; font-weight: 700; display: flex; align-items: center; gap: 10px; }
@@ -404,7 +500,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         <div class="sidebar-logo">F</div>
         <a href="index.php" class="nav-item <?php echo ($view === 'terminal' && $page !== 'ai_chat') ? 'active' : ''; ?>"><i class="fas fa-chart-line"></i></a>
         <a href="?view=markets" class="nav-item <?php echo ($view === 'markets') ? 'active' : ''; ?>"><i class="fas fa-globe"></i></a>
-        <a href="?view=portfolio" class="nav-item <?php echo ($view === 'portfolio') ? 'active' : ''; ?>"><i class="fas fa-user-circle"></i></a>
+        <a href="?view=portfolio" class="nav-item <?php echo ($view === 'portfolio') ? 'active' : ''; ?>"><i class="fas fa-wallet"></i></a>
         <a href="?view=journal" class="nav-item <?php echo ($view === 'journal') ? 'active' : ''; ?>"><i class="fas fa-book"></i></a>
         <a href="?page=ai_chat" class="nav-item <?php echo ($page === 'ai_chat') ? 'active' : ''; ?>"><i class="fas fa-graduation-cap"></i></a>
         <a href="?view=settings" class="nav-item <?php echo ($view === 'settings') ? 'active' : ''; ?>"><i class="fas fa-cog"></i></a>
@@ -432,165 +528,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                     <button style="background: transparent; border: 1px solid var(--border-color); color: var(--accent-blue);" onclick="document.getElementById('image-upload').click()"><i class="fas fa-image"></i></button>
                     <input type="text" id="chat-input" placeholder="Ask Professor Felix..." onkeypress="if(event.key==='Enter') sendChatMessage()">
                     <button onclick="sendChatMessage()"><i class="fas fa-paper-plane"></i></button>
+                    <div id="image-preview-container">
+                        <img id="image-preview">
+                        <button id="clear-image-btn" onclick="clearImage()"><i class="fas fa-times"></i></button>
+                    </div>
                 </div>
             </div>
         </div>
 
     <?php elseif ($view === 'markets'): ?>
-        <!-- MARKET RADAR PAGE WITH MOVED CONVERTER -->
-        <div class="main-content">
-            <div class="page-header"><i class="fas fa-globe text-blue"></i> Market Radar</div>
-
-            <!-- MOVED LIVE CONVERTER PANEL HERE -->
-            <div class="panel" style="border: 1px solid rgba(14, 203, 129, 0.4); background: linear-gradient(180deg, rgba(14, 203, 129, 0.05) 0%, var(--bg-panel) 100%); flex-shrink: 0; margin-bottom: 20px;">
-                <div class="panel-header"><div class="panel-title" style="color: var(--accent-green);"><i class="fas fa-exchange-alt"></i> Live Converter</div></div>
-                
-                <div class="binary-controls" style="grid-template-columns: 1fr 30px 1fr; align-items: center; margin-bottom: 10px;">
-                    <div class="binary-input-group">
-                        <label>From</label>
-                        <select id="conv-from" class="alert-select" style="margin-bottom: 5px;" onchange="updateConverter()">
-                            <option value="BTC">BTC</option>
-                            <option value="USDT">USDT ($)</option>
-                        </select>
-                        <input type="number" id="conv-amount" class="alert-input" value="0.00020479" placeholder="0.00" oninput="updateConverter()">
-                    </div>
-                    <div style="text-align: center; color: var(--text-muted); margin-top: 15px;">
-                        <i class="fas fa-arrows-alt-h"></i>
-                    </div>
-                    <div class="binary-input-group">
-                        <label>To</label>
-                        <select id="conv-to" class="alert-select" style="margin-bottom: 5px;">
-                            <option value="USDT">USDT ($)</option>
-                            <option value="BTC">BTC</option>
-                        </select>
-                        <input type="text" id="conv-result" class="alert-input" value="0.00" readonly style="background: rgba(14, 203, 129, 0.1); color: var(--accent-green); border-color: var(--accent-green);">
-                    </div>
-                </div>
-
-                <div style="font-size: 11px; color: var(--text-muted); text-align: center; margin-bottom: 10px;">
-                    1 BTC ≈ <span id="conv-rate" style="color: var(--text-main);">Loading...</span> USDT <span class="text-green" style="background: rgba(14, 203, 129, 0.2); padding: 2px 6px; border-radius: 4px;">0 Transaction Fees</span>
-                </div>
-                
-                <button class="btn" style="background: var(--accent-gold); color: #000; font-weight: bold; padding: 12px;" onclick="updateConverter()">Quote</button>
-            </div>
-            <!-- END CONVERTER -->
-
-            <div class="market-list">
-                <!-- Live Market Data -->
-                <div class="market-row">
-                    <div class="market-coin">
-                        <div class="coin-icon" style="background:#f7931a;">₿</div>
-                        <div><div style="font-weight:bold;">BTC/USDT</div><div style="font-size:11px; color:var(--text-muted);">Bitcoin</div></div>
-                    </div>
-                    <div class="market-price">
-                        <div style="color:var(--accent-green);" id="mkt-btc">$48,714.50</div>
-                        <div class="market-change" style="background:rgba(14,203,129,0.1); color:var(--accent-green);">+2.43%</div>
-                    </div>
-                </div>
-                <div class="market-row">
-                    <div class="market-coin">
-                        <div class="coin-icon" style="background:#627eea;">Ξ</div>
-                        <div><div style="font-weight:bold;">ETH/USDT</div><div style="font-size:11px; color:var(--text-muted);">Ethereum</div></div>
-                    </div>
-                    <div class="market-price">
-                        <div style="color:var(--accent-green);">$2,654.20</div>
-                        <div class="market-change" style="background:rgba(14,203,129,0.1); color:var(--accent-green);">+1.12%</div>
-                    </div>
-                </div>
-                <div class="market-row">
-                    <div class="market-coin">
-                        <div class="coin-icon" style="background:#14f195;">S</div>
-                        <div><div style="font-weight:bold;">SOL/USDT</div><div style="font-size:11px; color:var(--text-muted);">Solana</div></div>
-                    </div>
-                    <div class="market-price">
-                        <div style="color:var(--accent-red);">$98.45</div>
-                        <div class="market-change" style="background:rgba(246,70,93,0.1); color:var(--accent-red);">-0.50%</div>
-                    </div>
-                </div>
-            </div>
-        </div>
-
+        <div class="main-content"><div class="panel"><h2 class="page-header"><i class="fas fa-globe text-blue"></i> Market Radar</h2></div></div>
     <?php elseif ($view === 'portfolio'): ?>
-        <!-- PREMIUM PROFILE & CONVERTER PAGE -->
-        <div class="main-content">
-            <div class="page-header"><i class="fas fa-user-circle text-gold"></i> Profile & Assets</div>
-            
-            <div class="portfolio-card">
-                <div class="portfolio-title">Total Assets (USD)</div>
-                <div class="portfolio-value">$<?php echo number_format($_SESSION['usd_balance'] + ($_SESSION['btc_balance'] * 48714.50), 2); ?></div>
-                <div style="font-size:13px; color:var(--text-muted);">Est. Value in BTC: <?php echo number_format($_SESSION['btc_balance'], 6); ?> BTC</div>
-            </div>
-
-            <!-- Quick Actions (Links to Bybit app) -->
-            <div class="action-grid">
-                <a href="https://www.bybit.com/p2p/" target="_blank" class="action-btn">
-                    <i class="fas fa-exchange-alt"></i><span>P2P</span>
-                </a>
-                <a href="https://www.bybit.com/user/assets/home/deposit" target="_blank" class="action-btn">
-                    <i class="fas fa-arrow-down"></i><span>Deposit</span>
-                </a>
-                <a href="https://www.bybit.com/user/assets/home/withdraw" target="_blank" class="action-btn">
-                    <i class="fas fa-arrow-up"></i><span>Withdraw</span>
-                </a>
-                <a href="https://www.bybit.com/user/assets/home/transfer" target="_blank" class="action-btn">
-                    <i class="fas fa-arrows-alt-h"></i><span>Transfer</span>
-                </a>
-            </div>
-
-            <!-- Real Built-in Converter (For UI feel) -->
-            <div class="panel" style="border-color: var(--accent-gold);">
-                <div class="panel-header"><div class="panel-title text-gold">Instant Converter</div></div>
-                <div style="display:flex; flex-direction:column; gap:10px;">
-                    <div style="background:var(--bg-base); padding:12px; border-radius:8px; display:flex; justify-content:space-between;">
-                        <span style="color:var(--text-muted);">From (USDT)</span>
-                        <span style="font-family:var(--font-mono); font-weight:bold;">$<?php echo number_format($_SESSION['usd_balance'], 2); ?></span>
-                    </div>
-                    <div style="text-align:center; color:var(--text-muted);"><i class="fas fa-arrow-down"></i></div>
-                    <div style="background:var(--bg-base); padding:12px; border-radius:8px; display:flex; justify-content:space-between;">
-                        <span style="color:var(--text-muted);">To (BTC)</span>
-                        <span style="font-family:var(--font-mono); font-weight:bold;"><?php echo number_format($_SESSION['btc_balance'], 6); ?> BTC</span>
-                    </div>
-                    <button class="btn btn-buy" style="margin-top:10px;" onclick="alert('Please use the Bybit App or the terminal quick trade to convert.')">Convert Now</button>
-                </div>
-            </div>
-
-            <div class="panel">
-                <div class="panel-header"><div class="panel-title">Wallet Breakdown</div></div>
-                <div class="wallet-grid" style="grid-template-columns: 1fr;">
-                    <div class="wallet-item" style="display:flex; justify-content:space-between; align-items:center;">
-                        <div>
-                            <span class="wallet-label">USDT Balance (Tether)</span>
-                            <div class="wallet-value">$<?php echo number_format($_SESSION['usd_balance'], 2); ?></div>
-                        </div>
-                        <i class="fas fa-coins" style="color:var(--accent-green); font-size:24px;"></i>
-                    </div>
-                    <div class="wallet-item" style="display:flex; justify-content:space-between; align-items:center;">
-                        <div>
-                            <span class="wallet-label">BTC Balance (Bitcoin)</span>
-                            <div class="wallet-value"><?php echo number_format($_SESSION['btc_balance'], 6); ?></div>
-                        </div>
-                        <i class="fab fa-bitcoin" style="color:#f7931a; font-size:24px;"></i>
-                    </div>
-                </div>
-            </div>
-        </div>
-
+        <div class="main-content"><div class="panel"><h2 class="page-header"><i class="fas fa-wallet text-green"></i> Portfolio</h2></div></div>
     <?php elseif ($view === 'journal'): ?>
-        <div class="main-content">
-            <div class="page-header"><i class="fas fa-book text-gold"></i> Trade Journal</div>
-            <div class="panel">
-                <div style="text-align: center; color: var(--text-muted); padding: 30px 10px;">
-                    <i class="fas fa-history" style="font-size: 40px; margin-bottom: 15px; opacity: 0.5;"></i><br>
-                    Trade history is currently being pulled directly from Bybit.<br>
-                    <a href="https://www.bybit.com/user/assets/order" target="_blank" style="color: var(--accent-gold); margin-top: 10px; display: inline-block;">View Full History on Bybit</a>
-                </div>
-            </div>
-        </div>
-
+        <div class="main-content"><div class="panel"><h2 class="page-header"><i class="fas fa-book text-gold"></i> Journal</h2></div></div>
     <?php elseif ($view === 'settings'): ?>
         <div class="main-content">
-            <div class="page-header"><i class="fas fa-cog text-muted"></i> Terminal Settings</div>
             <div class="panel">
+                <h2 class="page-header"><i class="fas fa-cog text-muted"></i> Terminal Settings</h2>
                 <div style="padding: 20px 0;">
                     <h3 style="margin-bottom: 15px; font-size: 16px;">API Integrations</h3>
                     <label style="display: block; margin-bottom: 8px; color: var(--text-muted); font-size: 12px;">Bybit Demo API Key</label>
@@ -608,7 +563,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         </div>
 
     <?php else: ?>
-        <!-- MAIN TERMINAL PAGE -->
         <div class="main-content">
             <?php if ($balanceError): ?>
                 <div style="background: #f6465d; color: white; padding: 15px; border-radius: 8px; font-weight: bold; margin-bottom: 10px;">
@@ -753,7 +707,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             }
         });
 
-        // --- TERMINAL PAGE LOGIC ---
         if (document.getElementById('priceChart')) {
             const canvas = document.getElementById('priceChart');
             const ctx = canvas.getContext('2d');
@@ -914,17 +867,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                             }
                             drawChart();
                             updateBinaryPnL(price);
-                            
-                            // --- DYNAMIC ISLAND UPDATE ---
-                            const usd = <?php echo $_SESSION['usd_balance']; ?>;
-                            const btc = <?php echo $_SESSION['btc_balance']; ?>;
-                            const equity = usd + (btc * price);
-                            updateMediaSession(price, equity);
                         }
                     }
                 };
                 ws.onclose = () => { 
-                    if (isTabActive) { wsReconnectTimer = setTimeout(connectWebSocket, 3000); }
+                    if (isTabActive) {
+                        wsReconnectTimer = setTimeout(connectWebSocket, 3000); 
+                    }
                 };
             }
 
@@ -965,6 +914,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 formData.append('stake', stake); formData.append('ajax', '1');
                 fetch('index.php', { method: 'POST', body: formData }).then(res => res.json()).then(data => { 
                     if (data.success) {
+                        // SAVE THE TRADE TO LOCAL STORAGE BEFORE RELOADING
                         localStorage.setItem('ffb_open_trades', JSON.stringify(data.open_binary));
                         window.location.reload(); 
                     } 
@@ -985,6 +935,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 fetch('index.php', { method: 'POST', body: formData }).then(res => res.json()).then(data => { 
                     alert(data.message); 
                     if(data.success) { 
+                        // REMOVE TRADE FROM LOCAL STORAGE WHEN CLOSED
                         localStorage.removeItem('ffb_open_trades');
                         window.location.reload(); 
                     } else { if (btn) { btn.innerText = originalText; btn.disabled = false; } }
@@ -1023,55 +974,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             resizeCanvas(); loadInitialData(); 
         }
 
-        // --- LIVE CONVERTER LOGIC (Applies to both Terminal & Markets) ---
-        if (document.getElementById('conv-rate')) {
-            const mktWs = new WebSocket('wss://stream.bybit.com/v5/public/spot');
-            mktWs.onopen = () => { mktWs.send(JSON.stringify({ "op": "subscribe", "args": ["publicTrade.BTCUSDT"] })); };
-            mktWs.onmessage = (event) => {
-                const data = JSON.parse(event.data);
-                if (data.topic === 'publicTrade.BTCUSDT') {
-                    const price = parseFloat(data.data[0].p);
-                    if (currentPrice === 0) currentPrice = price; // Sync if on markets page
-                    document.getElementById('conv-rate').innerText = price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-                    updateConverter();
-                    
-                    if (window.location.search.includes('view=markets')) {
-                        const usd = <?php echo $_SESSION['usd_balance']; ?>;
-                        const btc = <?php echo $_SESSION['btc_balance']; ?>;
-                        updateMediaSession(price, usd + (btc * price));
-                    }
-                }
-            };
-        }
-
-        window.updateConverter = function() {
-            const fromCoin = document.getElementById('conv-from').value;
-            const toCoin = document.getElementById('conv-to').value;
-            const amount = parseFloat(document.getElementById('conv-amount').value) || 0;
-            const resultInput = document.getElementById('conv-result');
-            // Use the live WebSocket price
-            let rate = currentPrice; 
-            if (!rate || rate <= 0) {
-                const rateText = document.getElementById('conv-rate').innerText.replace(/,/g, '');
-                rate = parseFloat(rateText) || 0;
-            }
-            if (rate <= 0) return;
-
-            if (fromCoin === toCoin) {
-                document.getElementById('conv-to').value = fromCoin === 'BTC' ? 'USDT' : 'BTC';
-                return updateConverter(); 
-            }
-
-            let finalAmount = 0;
-            if (fromCoin === 'BTC' && toCoin === 'USDT') {
-                finalAmount = amount * rate;
-                resultInput.value = finalAmount.toFixed(2);
-            } else if (fromCoin === 'USDT' && toCoin === 'BTC') {
-                finalAmount = amount / rate;
-                resultInput.value = finalAmount.toFixed(8);
-            }
-        }
-
         window.sendChatMessage = function() {
             const input = document.getElementById('chat-input'); const msg = input.value.trim();
             if (!msg) return;
@@ -1085,50 +987,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 chatWindow.scrollTop = chatWindow.scrollHeight; 
             });
         }
-
-        // ==========================================
-        // iOS DYNAMIC ISLAND & LOCK SCREEN MEDIA CONTROLS
-        // ==========================================
-        
-        // 1. Create a silent audio track to keep the session alive
-        const silentAudio = new Audio('data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA');
-        silentAudio.loop = true;
-
-        // 2. The function to update the media session info
-        function updateMediaSession(price, equity) {
-            if ('mediaSession' in navigator) {
-                navigator.mediaSession.metadata = new MediaMetadata({
-                    title: `BTC: $${price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
-                    artist: `Total Equity: $${equity.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
-                    album: 'FFB Quant Terminal',
-                    artwork: [
-                        { src: 'https://via.placeholder.com/96/9b5de5/ffffff?text=BTC', sizes: '96x96', type: 'image/png' },
-                        { src: 'https://via.placeholder.com/128/9b5de5/ffffff?text=BTC', sizes: '128x128', type: 'image/png' },
-                        { src: 'https://via.placeholder.com/192/9b5de5/ffffff?text=BTC', sizes: '192x192', type: 'image/png' },
-                        { src: 'https://via.placeholder.com/512/9b5de5/ffffff?text=BTC', sizes: '512x512', type: 'image/png' }
-                    ]
-                });
-
-                navigator.mediaSession.setActionHandler('play', () => { 
-                    silentAudio.play(); 
-                    navigator.mediaSession.playbackState = "playing";
-                });
-                navigator.mediaSession.setActionHandler('pause', () => { 
-                    silentAudio.pause(); 
-                    navigator.mediaSession.playbackState = "paused";
-                });
-            }
-        }
-
-        // 3. Start the session when the user first clicks anywhere on the page
-        document.body.addEventListener('click', function initMediaSession() {
-            if ('mediaSession' in navigator && silentAudio.paused) {
-                silentAudio.play().then(() => {
-                    navigator.mediaSession.playbackState = "playing";
-                    document.body.removeEventListener('click', initMediaSession);
-                }).catch(e => console.log("Audio play blocked by browser", e));
-            }
-        }, { once: false });
     </script>
 </body>
 </html>
