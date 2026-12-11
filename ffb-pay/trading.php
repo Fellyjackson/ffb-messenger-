@@ -437,75 +437,74 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         </div>
 
     <?php elseif ($view === 'markets'): ?>
-        <!-- MARKET RADAR PAGE -->
+        <!-- MARKET RADAR PAGE WITH MOVED CONVERTER -->
         <div class="main-content">
             <div class="page-header"><i class="fas fa-globe text-blue"></i> Market Radar</div>
 
-            <!-- PERFECTED LIVE CONVERTER PANEL -->
+            <!-- MOVED LIVE CONVERTER PANEL HERE -->
             <div class="panel" style="border: 1px solid rgba(14, 203, 129, 0.4); background: linear-gradient(180deg, rgba(14, 203, 129, 0.05) 0%, var(--bg-panel) 100%); flex-shrink: 0; margin-bottom: 20px;">
                 <div class="panel-header"><div class="panel-title" style="color: var(--accent-green);"><i class="fas fa-exchange-alt"></i> Live Converter</div></div>
                 
-                <div style="display: grid; grid-template-columns: 1fr 30px 1fr; align-items: center; gap: 5px; margin-bottom: 10px; width: 100%;">
-                    <div style="display: flex; flex-direction: column; gap: 5px;">
-                        <label style="font-size: 11px; color: var(--text-muted); text-transform: uppercase; font-weight: 600;">From</label>
-                        <select id="conv-from" style="background: rgba(0,0,0,0.4); border: 1px solid var(--border-color); color: white; padding: 10px; border-radius: 8px; font-size: 14px; width: 100%; outline: none;" onchange="updateConverter()">
+                <div class="binary-controls" style="grid-template-columns: 1fr 30px 1fr; align-items: center; margin-bottom: 10px;">
+                    <div class="binary-input-group">
+                        <label>From</label>
+                        <select id="conv-from" class="alert-select" style="margin-bottom: 5px;" onchange="updateConverter()">
                             <option value="BTC">BTC</option>
                             <option value="USDT">USDT ($)</option>
                         </select>
-                        <input type="number" id="conv-amount" style="background: rgba(0,0,0,0.4); border: 1px solid var(--border-color); color: white; padding: 10px; border-radius: 8px; font-size: 14px; width: 100%; outline: none;" value="0.00020479" placeholder="0.00" oninput="updateConverter()">
+                        <input type="number" id="conv-amount" class="alert-input" value="0.00020479" placeholder="0.00" oninput="updateConverter()">
                     </div>
                     <div style="text-align: center; color: var(--text-muted); margin-top: 15px;">
                         <i class="fas fa-arrows-alt-h"></i>
                     </div>
-                    <div style="display: flex; flex-direction: column; gap: 5px;">
-                        <label style="font-size: 11px; color: var(--text-muted); text-transform: uppercase; font-weight: 600;">To</label>
-                        <select id="conv-to" style="background: rgba(0,0,0,0.4); border: 1px solid var(--border-color); color: white; padding: 10px; border-radius: 8px; font-size: 14px; width: 100%; outline: none;">
+                    <div class="binary-input-group">
+                        <label>To</label>
+                        <select id="conv-to" class="alert-select" style="margin-bottom: 5px;">
                             <option value="USDT">USDT ($)</option>
                             <option value="BTC">BTC</option>
                         </select>
-                        <input type="text" id="conv-result" style="background: rgba(14, 203, 129, 0.1); border: 1px solid var(--accent-green); color: var(--accent-green); padding: 10px; border-radius: 8px; font-size: 14px; width: 100%; outline: none;" value="0.00" readonly>
+                        <input type="text" id="conv-result" class="alert-input" value="0.00" readonly style="background: rgba(14, 203, 129, 0.1); color: var(--accent-green); border-color: var(--accent-green);">
                     </div>
                 </div>
 
-                <div style="font-size: 11px; color: var(--text-muted); text-align: center; margin-bottom: 15px;">
-                    1 BTC ≈ <span id="conv-rate" style="color: var(--text-main);">Loading...</span> USDT <span class="text-green" style="background: rgba(14, 203, 129, 0.2); padding: 2px 6px; border-radius: 4px; margin-left:5px;">0 Transaction Fees</span>
+                <div style="font-size: 11px; color: var(--text-muted); text-align: center; margin-bottom: 10px;">
+                    1 BTC ≈ <span id="conv-rate" style="color: var(--text-main);">Loading...</span> USDT <span class="text-green" style="background: rgba(14, 203, 129, 0.2); padding: 2px 6px; border-radius: 4px;">0 Transaction Fees</span>
                 </div>
                 
-                <button class="btn" style="background: var(--accent-gold); color: #000; font-weight: bold; padding: 12px; border-radius: 8px; font-size: 14px;" onclick="updateConverter()">Quote</button>
+                <button class="btn" style="background: var(--accent-gold); color: #000; font-weight: bold; padding: 12px;" onclick="updateConverter()">Quote</button>
             </div>
+            <!-- END CONVERTER -->
 
             <div class="market-list">
                 <!-- Live Market Data -->
-                <div class="market-row" style="display:flex; justify-content:space-between; align-items:center; background: rgba(255,255,255,0.02); padding: 15px; border-radius: 12px; margin-bottom: 10px; border-left: 4px solid #f7931a;">
-                    <div class="market-coin" style="display:flex; align-items:center; gap:10px;">
-                        <div class="coin-icon" style="background:#f7931a; width:30px; height:30px; border-radius:50%; display:flex; justify-content:center; align-items:center; font-weight:bold;">₿</div>
-                        <div><div style="font-weight:bold; font-size:16px;">BTC/USDT</div><div style="font-size:11px; color:var(--text-muted);">Bitcoin</div></div>
+                <div class="market-row">
+                    <div class="market-coin">
+                        <div class="coin-icon" style="background:#f7931a;">₿</div>
+                        <div><div style="font-weight:bold;">BTC/USDT</div><div style="font-size:11px; color:var(--text-muted);">Bitcoin</div></div>
                     </div>
-                    <div class="market-price" style="text-align:right;">
-                        <div style="color:var(--accent-green); font-weight:bold; font-size:15px;" id="mkt-btc">$48,714.50</div>
-                        <div class="market-change" style="background:rgba(14,203,129,0.1); color:var(--accent-green); font-size:11px; padding:2px 6px; border-radius:4px; display:inline-block; margin-top:3px;">+2.43%</div>
-                    </div>
-                </div>
-                
-                <div class="market-row" style="display:flex; justify-content:space-between; align-items:center; background: rgba(255,255,255,0.02); padding: 15px; border-radius: 12px; margin-bottom: 10px; border-left: 4px solid #627eea;">
-                    <div class="market-coin" style="display:flex; align-items:center; gap:10px;">
-                        <div class="coin-icon" style="background:#627eea; width:30px; height:30px; border-radius:50%; display:flex; justify-content:center; align-items:center; font-weight:bold;">Ξ</div>
-                        <div><div style="font-weight:bold; font-size:16px;">ETH/USDT</div><div style="font-size:11px; color:var(--text-muted);">Ethereum</div></div>
-                    </div>
-                    <div class="market-price" style="text-align:right;">
-                        <div style="color:var(--accent-green); font-weight:bold; font-size:15px;">$2,654.20</div>
-                        <div class="market-change" style="background:rgba(14,203,129,0.1); color:var(--accent-green); font-size:11px; padding:2px 6px; border-radius:4px; display:inline-block; margin-top:3px;">+1.12%</div>
+                    <div class="market-price">
+                        <div style="color:var(--accent-green);" id="mkt-btc">$48,714.50</div>
+                        <div class="market-change" style="background:rgba(14,203,129,0.1); color:var(--accent-green);">+2.43%</div>
                     </div>
                 </div>
-                
-                <div class="market-row" style="display:flex; justify-content:space-between; align-items:center; background: rgba(255,255,255,0.02); padding: 15px; border-radius: 12px; margin-bottom: 10px; border-left: 4px solid #14f195;">
-                    <div class="market-coin" style="display:flex; align-items:center; gap:10px;">
-                        <div class="coin-icon" style="background:#14f195; color:#000; width:30px; height:30px; border-radius:50%; display:flex; justify-content:center; align-items:center; font-weight:bold;">S</div>
-                        <div><div style="font-weight:bold; font-size:16px;">SOL/USDT</div><div style="font-size:11px; color:var(--text-muted);">Solana</div></div>
+                <div class="market-row">
+                    <div class="market-coin">
+                        <div class="coin-icon" style="background:#627eea;">Ξ</div>
+                        <div><div style="font-weight:bold;">ETH/USDT</div><div style="font-size:11px; color:var(--text-muted);">Ethereum</div></div>
                     </div>
-                    <div class="market-price" style="text-align:right;">
-                        <div style="color:var(--accent-red); font-weight:bold; font-size:15px;">$98.45</div>
-                        <div class="market-change" style="background:rgba(246,70,93,0.1); color:var(--accent-red); font-size:11px; padding:2px 6px; border-radius:4px; display:inline-block; margin-top:3px;">-0.50%</div>
+                    <div class="market-price">
+                        <div style="color:var(--accent-green);">$2,654.20</div>
+                        <div class="market-change" style="background:rgba(14,203,129,0.1); color:var(--accent-green);">+1.12%</div>
+                    </div>
+                </div>
+                <div class="market-row">
+                    <div class="market-coin">
+                        <div class="coin-icon" style="background:#14f195;">S</div>
+                        <div><div style="font-weight:bold;">SOL/USDT</div><div style="font-size:11px; color:var(--text-muted);">Solana</div></div>
+                    </div>
+                    <div class="market-price">
+                        <div style="color:var(--accent-red);">$98.45</div>
+                        <div class="market-change" style="background:rgba(246,70,93,0.1); color:var(--accent-red);">-0.50%</div>
                     </div>
                 </div>
             </div>
@@ -536,6 +535,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 <a href="https://www.bybit.com/user/assets/home/transfer" target="_blank" class="action-btn">
                     <i class="fas fa-arrows-alt-h"></i><span>Transfer</span>
                 </a>
+            </div>
+
+            <!-- Real Built-in Converter (For UI feel) -->
+            <div class="panel" style="border-color: var(--accent-gold);">
+                <div class="panel-header"><div class="panel-title text-gold">Instant Converter</div></div>
+                <div style="display:flex; flex-direction:column; gap:10px;">
+                    <div style="background:var(--bg-base); padding:12px; border-radius:8px; display:flex; justify-content:space-between;">
+                        <span style="color:var(--text-muted);">From (USDT)</span>
+                        <span style="font-family:var(--font-mono); font-weight:bold;">$<?php echo number_format($_SESSION['usd_balance'], 2); ?></span>
+                    </div>
+                    <div style="text-align:center; color:var(--text-muted);"><i class="fas fa-arrow-down"></i></div>
+                    <div style="background:var(--bg-base); padding:12px; border-radius:8px; display:flex; justify-content:space-between;">
+                        <span style="color:var(--text-muted);">To (BTC)</span>
+                        <span style="font-family:var(--font-mono); font-weight:bold;"><?php echo number_format($_SESSION['btc_balance'], 6); ?> BTC</span>
+                    </div>
+                    <button class="btn btn-buy" style="margin-top:10px;" onclick="alert('Please use the Bybit App or the terminal quick trade to convert.')">Convert Now</button>
+                </div>
             </div>
 
             <div class="panel">
@@ -687,39 +703,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                             <input type="number" id="alert-target" class="alert-input" placeholder="Target Price">
                         </div>
                         <button class="btn-alert" onclick="setAlert()">Set Alert</button>
-                    </div>
-
-                    <!-- LIVE CONVERTER PANEL (Also kept here on terminal) -->
-                    <div class="panel" style="border: 1px solid rgba(14, 203, 129, 0.4); background: linear-gradient(180deg, rgba(14, 203, 129, 0.05) 0%, var(--bg-panel) 100%); flex-shrink: 0;">
-                        <div class="panel-header"><div class="panel-title" style="color: var(--accent-green);"><i class="fas fa-exchange-alt"></i> Live Converter</div></div>
-                        
-                        <div style="display: grid; grid-template-columns: 1fr 30px 1fr; align-items: center; gap: 5px; margin-bottom: 10px; width: 100%;">
-                            <div style="display: flex; flex-direction: column; gap: 5px;">
-                                <label style="font-size: 11px; color: var(--text-muted); text-transform: uppercase; font-weight: 600;">From</label>
-                                <select id="conv-from" style="background: rgba(0,0,0,0.4); border: 1px solid var(--border-color); color: white; padding: 10px; border-radius: 8px; font-size: 14px; width: 100%; outline: none;" onchange="updateConverter()">
-                                    <option value="BTC">BTC</option>
-                                    <option value="USDT">USDT ($)</option>
-                                </select>
-                                <input type="number" id="conv-amount" style="background: rgba(0,0,0,0.4); border: 1px solid var(--border-color); color: white; padding: 10px; border-radius: 8px; font-size: 14px; width: 100%; outline: none;" value="0.00020479" placeholder="0.00" oninput="updateConverter()">
-                            </div>
-                            <div style="text-align: center; color: var(--text-muted); margin-top: 15px;">
-                                <i class="fas fa-arrows-alt-h"></i>
-                            </div>
-                            <div style="display: flex; flex-direction: column; gap: 5px;">
-                                <label style="font-size: 11px; color: var(--text-muted); text-transform: uppercase; font-weight: 600;">To</label>
-                                <select id="conv-to" style="background: rgba(0,0,0,0.4); border: 1px solid var(--border-color); color: white; padding: 10px; border-radius: 8px; font-size: 14px; width: 100%; outline: none;">
-                                    <option value="USDT">USDT ($)</option>
-                                    <option value="BTC">BTC</option>
-                                </select>
-                                <input type="text" id="conv-result" style="background: rgba(14, 203, 129, 0.1); border: 1px solid var(--accent-green); color: var(--accent-green); padding: 10px; border-radius: 8px; font-size: 14px; width: 100%; outline: none;" value="0.00" readonly>
-                            </div>
-                        </div>
-
-                        <div style="font-size: 11px; color: var(--text-muted); text-align: center; margin-bottom: 15px;">
-                            1 BTC ≈ <span id="conv-rate" style="color: var(--text-main);">Loading...</span> USDT <span class="text-green" style="background: rgba(14, 203, 129, 0.2); padding: 2px 6px; border-radius: 4px; margin-left:5px;">0 Transaction Fees</span>
-                        </div>
-                        
-                        <button class="btn" style="background: var(--accent-gold); color: #000; font-weight: bold; padding: 12px; border-radius: 8px; font-size: 14px;" onclick="updateConverter()">Quote</button>
                     </div>
 
                     <div class="panel spot-panel">
@@ -1148,4 +1131,4 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         }, { once: false });
     </script>
 </body>
-</html>
+</html> that’s the only thing I said adjust nothing else’s
